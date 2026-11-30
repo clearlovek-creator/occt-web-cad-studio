@@ -420,14 +420,15 @@ web-cad-demo/
 - MinGW UCRT64：`C:\msys64\ucrt64`
 - CMake：Visual Studio 2022 附带的 CMake
 - Node.js 22.13 或更高版本
-- 默认 Pi 源码运行时位于相邻 `..\pi`，需安装其依赖；实际入口为该目录的 `node_modules\tsx\dist\cli.mjs` 与 `packages\coding-agent\src\cli.ts`，按它自己的 tsconfig 加载。`PI_CLI_PATH` / `PI_CLI_CWD` 可覆盖运行入口。当前源码契约与原生握手测试也依赖这个默认 Pi 源码目录，不能用另一个同版本 checkout 的编译包冒充实际链路；尚未完成可独立分发的 Pi 依赖锁定与 CI 安装门禁。
+- 内嵌建模助手使用 Pi RPC + CAD MCP。运行助手还需 Node.js 22.19 或更高版本。首次运行 `npm run setup:pi` 会下载含模型数据的 Pi v0.84.2 官方源码包，核对 SHA256 后解压并安装锁定依赖到相邻 `..\pi`。需要系统 `tar` 命令。源码模式和后台构建均接受 `PI_SDK_ROOT`，可以指向另一个已装好依赖的 Pi 源码目录。
 
 ## 首次构建
 
-在 `D:\Project\OCCT8.0\web-cad-demo` 中运行：
+从克隆仓库进入 `web-cad-demo` 目录后运行：
 
 ```powershell
 npm ci
+npm run setup:pi
 npm run build:worker
 ```
 
@@ -442,6 +443,10 @@ npm run services:start
 npm run services:status
 npm run services:stop
 ```
+
+如果已能打开工作台，但缺少 Pi 或 Agent 无法启动，在 `web-cad-demo` 执行 `npm run setup:pi`，再用 `npm run setup:pi -- --check` 检查 CLI。使用固定发布版本的服务需重新运行 `npm run build:backend`，再停止和启动受管服务。已经运行源码版网关且 SDK 安装到原默认位置时，重新打开建模助手即可。模型服务地址和 API Key 由每位使用者在工作台设置中单独配置，不随代码克隆。
+
+如果 Windows 的 npm 安装明确报 `EPERM` / `symlink`，说明当前终端环境不允许 npm 创建工作区目录链接。可在允许创建目录链接的本机 PowerShell 中执行同一安装命令，或通过 `PI_SDK_ROOT` 复用已安装好的 Pi SDK。不要为此改用旧的 Python Agent 启动脚本。
 
 启动会等待几何网关和工作台均可访问，重复启动会复用本次管理流程已启动的服务。默认后台隐藏运行，日志与进程身份保存在 `runtime-logs/services/`。停止前会核对进程 ID、启动时间、可执行文件和脚本路径，只停止匹配的受管进程树；不会按端口号直接结束其他进程。
 

@@ -63,6 +63,7 @@ import { packHfem3dInput } from "./hfem3d-export.mjs";
 import { configureHfem3dInput } from "../shared/hfem3d-sweep.mjs";
 import { evaluateHfem3dIntegrationLine, resolveHfem3dLineExpressions } from "./hfem3d-line-expressions.mjs";
 import {hfem3dTemplateIssues,propertyAgentQuery,validateSolverProperty} from './simulation-property-contract.mjs';
+import {piSourcePaths,piSourceProblem} from './pi-source-runtime.mjs';
 import {MeshStrategyStore} from './mesh-strategy-store.mjs';
 import {ProjectDataStore} from './project-data-store.mjs';
 import {meshStrategyHash} from './mesh-strategy-proof.mjs';
@@ -171,9 +172,11 @@ const propertyAssociationCache=new PropertyAssociationCache();
 const meshStrategyStore=new MeshStrategyStore(dataDir);
 const projectDataStore=new ProjectDataStore({propertySchemaStore,meshStrategyStore});
 const bundledPi=backendPiRuntime();
-const piRepository = bundledPi?.cwd||path.resolve(rootDir, "..", "pi");
-const piCliPath = bundledPi?.cliPath||process.env.PI_CLI_PATH || path.join(piRepository, "node_modules", "tsx", "dist", "cli.mjs");
-const piCliArgs = bundledPi?.cliArgs||(process.env.PI_CLI_PATH ? [] : [path.join(piRepository, "packages", "coding-agent", "src", "cli.ts")]);
+const sourcePi = piSourcePaths(rootDir);
+const externalPiCli = !bundledPi&&process.env.PI_CLI_PATH ? path.resolve(process.env.PI_CLI_PATH) : null;
+const piRepository = bundledPi?.cwd || (externalPiCli ? rootDir : sourcePi.root);
+const piCliPath = bundledPi?.cliPath || externalPiCli || sourcePi.cliPath;
+const piCliArgs = bundledPi?.cliArgs || (externalPiCli ? [] : [sourcePi.entry]);
 const piRuntime = new PiRpcRuntime({
   cliPath: piCliPath,
   cliArgs: piCliArgs,
@@ -183,7 +186,7 @@ const piRuntime = new PiRpcRuntime({
   agentConfigDir: path.join(dataDir, "pi-agent-config"),
   // The embedded CAD adapter belongs to this Gateway instance, not an inherited
   // external address or the standalone MCP server's default development port.
-  env: {...process.env,CAD_GEOMETRY_API_URL:`http://127.0.0.1:${port}/api`},
+  env: {...process.env,...(!bundledPi&&!externalPiCli?{TSX_TSCONFIG_PATH:sourcePi.tsconfig}:{}),CAD_GEOMETRY_API_URL:`http://127.0.0.1:${port}/api`},
 });
 const isLivePi = session => Boolean(session && piRuntime.get(session.sessionId) === session && session.child && !session.closed && !session.disposed);
 const piWriteApprovals = new PiWriteApprovals({
@@ -191,6 +194,10 @@ const piWriteApprovals = new PiWriteApprovals({
   isLive: isLivePi,
 });
 function preparePiSessionConfig(sessionId,projectId) {
+  if(!bundledPi&&!externalPiCli){
+    const problem=piSourceProblem(sourcePi);
+    if(problem)throw new PiSessionError(problem.code,problem.error);
+  }
   const directory = path.join(dataDir, "pi-agent-config", normalizePiSessionId(sessionId));
   const { models, environment } = buildPiProviderConfig(providerStore.read());
   fs.mkdirSync(directory, { recursive: true });
