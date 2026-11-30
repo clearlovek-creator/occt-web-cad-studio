@@ -19,17 +19,19 @@ function Branch({ label, actions, children, icon, onEdit, searching = false, hid
     </button></ContextActions>{open && children && <ul role="group" className="managed-tree-branch">{children}</ul>}</li>;
 }
 
-export function ProjectTree({ projectName, variables, materials, coordinates, types, instances, stateToken, features = [], bodies = [], busy, error, onEditData, onDeleteData, onEditType, onEditInstance, onSelectTarget, onSelectTargets, onError, query, onQuery, onHide, geometry, onOpenMesh, onOpenSimulation }: {
+export function ProjectTree({ projectName, variables, materials, coordinates, types, instances, stateToken, simulationMode, features = [], bodies = [], busy, error, onEditData, onDeleteData, onEditType, onEditInstance, onSelectTarget, onSelectTargets, onSelectInstance, onError, query, onQuery, onHide, geometry, onOpenMesh, onOpenSimulation }: {
   variables: ScalarVariableData[]; materials: MaterialData[]; coordinates: CoordinateSystemData[]; types: PropertyType[]; instances: PropertyInstance[]; busy: boolean; error?: string | null;
   features?: FeatureData[]; bodies?: { bodyId: string; name: string; material: string }[];
   projectName?: string;
   stateToken?: string;
+  simulationMode?: {name:string;solver:string|null};
   onEditData: (mode: ProjectDataMode, id?: string | null, copy?: boolean) => void;
   onDeleteData: (mode: ProjectDataMode, id: string) => Promise<void>;
   onEditType: (typeId?: string | null) => void;
   onEditInstance: (typeId: string, instanceId?: string | null) => void;
   onSelectTarget: (target: PropertyTarget) => void;
   onSelectTargets?: (targets: NonNullable<PropertyTarget>[]) => void;
+  onSelectInstance: (instance: PropertyInstance) => void;
   onError: (message: string) => void;
   query: string;
   onQuery: (value: string) => void;
@@ -43,6 +45,8 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
   const matches = (...values: string[]) => values.some(value => value.toLocaleLowerCase().includes(search));
   const open = Boolean(search) || expanded;
   const locateInstance = (instance: PropertyInstance) => {
+    onSelectInstance(instance);
+    if (!instanceTargets(instance).length) return;
     if (Array.isArray(instance.targets)) onSelectTargets?.(instanceTargets(instance));
     else onSelectTarget(instance.target);
   };
@@ -79,26 +83,28 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
     <div className="studio-pane-header"><strong>工程管理</strong><button type="button" title={expanded ? "折叠工程树" : "展开工程树"} aria-label={expanded ? "折叠工程树" : "展开工程树"} onClick={() => { onQuery(""); setExpanded(!expanded); }}><StudioIcon name="collapse" /></button><button type="button" title="隐藏工程管理" aria-label="隐藏工程管理" onClick={onHide}><StudioIcon name="close" /></button></div>
     <label className="studio-tree-search"><StudioIcon name="search" size={14} /><input type="search" aria-label="查找几何体" placeholder="搜索名称或 ID" value={query} onChange={event => onQuery(event.target.value)} /></label>
     <div className="studio-tree-scroll"><ul className="managed-tree" role="tree" aria-label="工程结构"><li role="treeitem" aria-selected={false} aria-expanded={open}>
-      <ContextActions label="工程管理" actions={[{ label: "新增变量", run: () => onEditData("variables") }, { label: "新增材料", run: () => onEditData("materials") }, { label: "新增坐标系", run: () => onEditData("coordinates") }, { label: "新增属性类型", run: () => onEditType(null) }, { label: open ? "折叠工程" : "展开工程", run: () => { onQuery(""); setExpanded(!open); } }]}><button className="managed-tree-label" onClick={() => { onQuery(""); setExpanded(!open); }}><span className="tree-toggle">{open ? "▾" : "▸"}</span><StudioIcon name="box" size={14} /><strong title={projectName}>{projectName || "未命名工程"}</strong></button></ContextActions>
+      <ContextActions label="工程管理" actions={[{ label: "新增变量", run: () => onEditData("variables") }, { label: "新增材料", run: () => onEditData("materials") }, { label: "新增坐标系", run: () => onEditData("coordinates") }, simulationMode?{label:"配置模式模板",run:onOpenSimulation}:{ label: "新增属性类型", run: () => onEditType(null) }, { label: open ? "折叠工程" : "展开工程", run: () => { onQuery(""); setExpanded(!open); } }]}><button className="managed-tree-label" onClick={() => { onQuery(""); setExpanded(!open); }}><span className="tree-toggle">{open ? "▾" : "▸"}</span><StudioIcon name="box" size={14} /><strong title={projectName}>{projectName || "未命名工程"}</strong></button></ContextActions>
       {open && <ul role="group" className="managed-tree-branch studio-project-branches">
         <Branch label="变量" icon="function" searching={Boolean(search)} actions={[{ label: "新增变量", disabled: busy, run: () => onEditData("variables") }]}>{variables.length ? variables.map((item) => record("variables", item.name, item.name, item.expression)) : null}</Branch>
         <Branch label="几何" icon="box" searching={Boolean(search)} actions={[]}>{geometry}</Branch>
         <Branch label="材料" icon="layers" searching={Boolean(search)} initiallyExpanded={materials.some(item => !item.builtIn)} actions={[{ label: "新增材料", disabled: busy, run: () => onEditData("materials") }]}>{materials.length ? materials.map((item) => record("materials", item.name, item.name, `εr ${item.relativePermittivity} · σ ${item.conductivity}`, item.builtIn)) : null}</Branch>
         <Branch label="坐标系" icon="axes" searching={Boolean(search)} actions={[{ label: "新增坐标系", disabled: busy, run: () => onEditData("coordinates") }]}>{coordinates.length ? coordinates.map((item) => record("coordinates", item.id, item.name, `${item.kind==="face"?item.associationMode==="associative"?item.referenceState==="resolved"?"面关联 · ":"引用失效 · ":"固定快照 · ":""}O(${item.origin.join(", ")})`, item.builtIn,item.associationMode==="associative" && item.referenceState!=="resolved")) : null}</Branch>
-        <Branch label="属性类型" icon="tag" searching={Boolean(search)} actions={[{ label: "新增属性类型", run: () => onEditType(null) }, { label: "管理 / 导入 / 导出", run: () => onEditType(undefined) }]}>{types.length ? types.map((type) => {
+        <Branch label="属性类型" icon="tag" searching={Boolean(search)} actions={simulationMode?[{label:"配置模式模板",run:onOpenSimulation},{label:"查看 / 导出类型",run:()=>onEditType(undefined)}]:[{ label: "新增属性类型", run: () => onEditType(null) }, { label: "管理 / 导入 / 导出", run: () => onEditType(undefined) }]}>{types.length ? types.map((type) => {
           const records = instances.filter((instance) => instance.typeId === type.typeId);
           const typeMatches = matches(type.name, type.typeId, type.key, "属性类型");
           return <Branch key={type.typeId} label={type.name} icon="tag" searching={Boolean(search)} hidden={!typeMatches && !records.some(instance => matches(instance.name, instance.instanceId))} onEdit={() => onEditType(type.typeId)} actions={[
             { label: "新增实例", run: () => onEditInstance(type.typeId, null) },
-            { label: "编辑类型", run: () => onEditType(type.typeId) },
-            { label: "复制类型", disabled: busy || !stateToken, run: () => safe(async () => { let key = `${type.key}_copy`; let index = 2; while (types.some((item) => item.key === key)) key = `${type.key}_copy${index++}`; await schemaCommand("property.type.create", {}, { ...type, key, name: `${type.name} 副本` },stateToken); }) },
-            { label: "删除类型", danger: true, disabled: busy || !stateToken || records.length > 0, reason: records.length ? "请先删除该类型下的实例" : undefined, run: () => safe(() => schemaCommand("property.type.delete", { typeId: type.typeId },{},stateToken)) },
+            { label: simulationMode?"查看类型":"编辑类型", run: () => onEditType(type.typeId) },
+            ...(simulationMode ? [] : [
+              { label: "复制类型", disabled: busy || !stateToken, run: () => safe(async () => { let key = `${type.key}_copy`; let index = 2; while (types.some((item) => item.key === key)) key = `${type.key}_copy${index++}`; await schemaCommand("property.type.create", {}, { ...type, key, name: `${type.name} 副本` },stateToken); }) },
+              { label: "删除类型", danger: true, disabled: busy || !stateToken || records.length > 0, reason: records.length ? "请先删除该类型下的实例" : undefined, run: () => safe(() => schemaCommand("property.type.delete", { typeId: type.typeId },{},stateToken)) },
+            ]),
           ]}>{records.length ? records.map((instance) => <li role="treeitem" aria-selected={false} hidden={!typeMatches && !matches(instance.name, instance.instanceId)} key={instance.instanceId}><ContextActions label={instance.name} actions={[
             { label: "修改实例", run: () => onEditInstance(type.typeId, instance.instanceId) },
-            { label: "复制实例", disabled: busy || !stateToken || instance.state !== "active", reason:instance.state !== "active" ? "请先修复几何关联" : undefined, run: () => safe(() => schemaCommand("property.instance.create", {}, { typeId: type.typeId, name: `${instance.name} 副本`, value: instance.value, ...(Array.isArray(instance.targets) ? {targets: instance.targets} : {target: instance.target}) },stateToken)) },
+            { label: "复制实例", disabled: busy || !stateToken || instance.state !== "active", reason:instance.state !== "active" ? "请先修复几何关联" : undefined, run: () => safe(() => schemaCommand("property.instance.create", {}, { typeId: type.typeId, name: `${instance.name} 副本`, value: instance.value, ...(instance.integrationLine?{integrationLine:instance.integrationLine}:{}), ...(Array.isArray(instance.targets) ? {targets: instance.targets} : {target: instance.target}) },stateToken)) },
             { label: "定位关联几何", disabled: !instanceTargets(instance).length || instance.state !== "active", reason: instance.state !== "active" ? "几何关联需要复核，请修改实例" : !instanceTargets(instance).length ? "此实例不关联几何" : undefined, run: () => locateInstance(instance) },
             { label: "删除实例", danger: true, disabled: busy || !stateToken, run: () => safe(() => schemaCommand("property.instance.delete", { instanceId: instance.instanceId },{},stateToken)) },
-          ]}><button className={`managed-tree-label managed-record${instance.state !== "active" ? " invalid" : ""}`} title={instance.stateReason || "单击定位几何，双击修改实例"} onClick={() => { if (instance.state !== "active") { onSelectTargets?.([]); onEditInstance(type.typeId, instance.instanceId); } else if (instanceTargets(instance).length) locateInstance(instance); }} onDoubleClick={() => onEditInstance(type.typeId, instance.instanceId)} onKeyDown={(event) => { if (event.key === "Enter") onEditInstance(type.typeId, instance.instanceId); }}><span className="managed-record-dot">◇</span><span><strong>{instance.name}</strong><small>{instance.state !== "active" ? `${instance.state === "orphaned" ? "关联已失效" : "关联待复核"} · ` : ""}{Array.isArray(instance.targets) ? `关联集合 · ${instance.targets.length} 项` : instance.target ? `${instance.target.kind} · ${instance.target.topologyId || instance.target.bodyId}` : "工程属性"}</small></span></button></ContextActions></li>) : <li className="managed-tree-empty">右键类型 → 新增实例</li>}</Branch>;
+          ]}><button className={`managed-tree-label managed-record${instance.state !== "active" ? " invalid" : ""}`} title={instance.stateReason || (instance.integrationLine ? "单击定位几何并显示积分线，双击修改实例" : "单击定位几何，双击修改实例")} onClick={() => { if (instance.state !== "active") { onSelectInstance(instance); onSelectTargets?.([]); onEditInstance(type.typeId, instance.instanceId); } else locateInstance(instance); }} onDoubleClick={() => onEditInstance(type.typeId, instance.instanceId)} onKeyDown={(event) => { if (event.key === "Enter") onEditInstance(type.typeId, instance.instanceId); }}><span className="managed-record-dot">◇</span><span><strong>{instance.name}</strong><small>{instance.state !== "active" ? `${instance.state === "orphaned" ? "关联已失效" : "关联待复核"} · ` : ""}{Array.isArray(instance.targets) ? `关联集合 · ${instance.targets.length} 项` : instance.target ? `${instance.target.kind} · ${instance.target.topologyId || instance.target.bodyId}` : "工程属性"}</small></span></button></ContextActions></li>) : <li className="managed-tree-empty">右键类型 → 新增实例</li>}</Branch>;
         }) : null}</Branch>
         <li role="treeitem" aria-selected={false} hidden={!matches("网格管理", "网格工作台", "网格剖分")}>
           <div className="managed-tree-row">
@@ -108,7 +114,7 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
           </div>
         </li>
         <Branch label="仿真管理" icon="settings" searching={Boolean(search)} initiallyExpanded={false} actions={[{ label: "查看求解器状态", run: onOpenSimulation }]}>
-          <li role="treeitem" aria-selected={false} hidden={!matches("仿真", "求解器", "求解器未接入")}><button type="button" className="managed-tree-label managed-record" onClick={onOpenSimulation}><StudioIcon name="settings" size={14} /><span><strong>求解器状态</strong><small>未接入</small></span></button></li>
+          <li role="treeitem" aria-selected={false} hidden={!matches("仿真", "求解器", simulationMode?.name??"通用模式")}><button type="button" className="managed-tree-label managed-record" onClick={onOpenSimulation}><StudioIcon name="settings" size={14} /><span><strong>{simulationMode?"工程模式":"求解器状态"}</strong><small>{simulationMode?.name??"通用模式 · 未接入"}</small></span></button></li>
         </Branch>
       </ul>}
     </li></ul>{references && <section className="tree-references" aria-label="引用信息"><div><strong>{references.name} · 引用</strong><button aria-label="关闭引用信息" onClick={() => setReferences(null)}>×</button></div>{references.entries.length ? <ul>{references.entries.map((entry) => <li key={entry}>{entry}</li>)}</ul> : <p>当前工程数据中没有发现引用。删除时仍由几何服务检查依赖关系。</p>}</section>}{error && <p className="tree-error" role="alert">{error}</p>}

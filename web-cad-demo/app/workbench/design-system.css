@@ -225,6 +225,18 @@
 .cad-shell .modal-actions :is(.dialog-primary, .feature-delete-confirm):focus-visible { outline: 2px solid var(--studio-blue); outline-offset: 2px; }
 .cad-shell .modal-actions button:disabled { opacity: .55; cursor: not-allowed; }
 .dialog-progress { color: var(--studio-label); font-size: 12px; }
+.solver-mode-panel .exchange-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.hfem3d-run-controls { margin-top: 12px; }
+.hfem3d-run-controls fieldset { min-inline-size: 0; margin: 0 0 8px; padding: 8px; border: 1px solid var(--cad-border); }
+.hfem3d-run-controls textarea { width: 100%; }
+.hfem3d-run-controls button[type="submit"]:enabled { background: var(--studio-blue); color: white; }
+.hfem3d-run-result { margin-top: 12px; }
+.hfem3d-run-result progress { width: 100%; accent-color: var(--studio-blue); }
+.hfem3d-result-table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+.hfem3d-result-table :is(th,td) { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--cad-border-soft); }
+.solver-template-form { display: grid; min-width: 0; gap: 8px; }
+.solver-template-form textarea { width: 100%; min-height: 100px; padding: 8px; border: 1px solid var(--cad-border); font: 12px var(--studio-mono); }
+.solver-template-update { margin: 8px 0; padding: 8px; border: 1px solid var(--cad-border); overflow-wrap: anywhere; }
 .cad-shell .command-search-dialog { width: min(560px, calc(100vw - 24px)); max-height: min(540px, calc(100dvh - 24px)); padding: 0; }
 .command-search-dialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .command-search-input { display: flex; align-items: center; gap: 9px; min-width: 0; margin: 0 12px 8px; padding: 5px 9px; border: 1px solid var(--cad-border-strong); border-radius: var(--studio-radius-control); color: var(--cad-text-2); }

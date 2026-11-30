@@ -29,8 +29,10 @@ async function fixture(run) {
         for (const item of fileInventory(path.join(root, folder)))
             if (item.file.endsWith('.mjs'))
                 files.push({ ...item, file: folder + '/' + item.file });
-    const file = 'scripts/backend-server.mjs', target = path.join(root, file);
-    files.push({ file, bytes: fs.statSync(target).size, sha256: hashFile(target) });
+    for(const file of ['scripts/backend-server.mjs','scripts/run-hfem3d.py']){
+        const target=path.join(root,file);
+        files.push({ file, bytes: fs.statSync(target).size, sha256: hashFile(target) });
+    }
     copyCertifiedFiles(root, workspace, files);
     fs.writeFileSync(path.join(workspace, '.env'), 'PRIVATE_SNAPSHOT_SENTINEL=must-not-ship');
     fs.mkdirSync(path.join(workspace, '.data'));
@@ -83,6 +85,7 @@ test('project snapshots are self-contained MJS, versioned, selected and free of 
     assert.equal(release.mode, 'project-code-snapshot');
     assert.ok(release.scope.external.includes('pi-sdk'));
     assert.ok(release.files.every(file => file.file.startsWith('runtime/')));
+    assert.ok(release.files.some(file => file.file==='runtime/scripts/run-hfem3d.py'));
     assert.equal(release.files.some(file => /\.env|providers\.json|node_modules|\.data/.test(file.file)), false);
     assert.equal(fs.existsSync(path.join(release.directory, 'runtime/.env')), false);
     assert.equal(fs.existsSync(path.join(release.directory, 'runtime/.data')), false);

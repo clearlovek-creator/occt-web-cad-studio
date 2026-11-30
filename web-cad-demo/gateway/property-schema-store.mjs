@@ -3,11 +3,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import {associationDefinition,MAX_PROPERTY_TARGETS,propertyTargetKey} from '../shared/property-targets.mjs';
 import {isPropertyVector} from '../shared/property-vector.mjs';
+import {normalizeHfem3dIntegrationLine} from './hfem3d-line-expressions.mjs';
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,96}$/;
 const KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,127}$/;
 const FIELD_TYPES = new Set(["bool", "int", "double", "expression", "enum", "vector3"]);
 const SCOPES = new Set(["project", "body", "face", "edge"]);
+const valueProblem=(message,fieldPath)=>Object.assign(Error(message),{code:'PROPERTY_VALUE_INVALID',fieldPath});
 
 function now() { return new Date().toISOString(); }
 function id(value, name) {
@@ -38,6 +40,15 @@ function normalizeField(field, index) {
     result.options = field.options.map((option) => text(option, `fields[${index}].options`, 120));
   }
   if (field.required !== undefined) result.required = Boolean(field.required);
+  if (field.description !== undefined) result.description=optionalText(field.description,400);
+  if (field.unit !== undefined) result.unit=optionalText(field.unit,32);
+  for(const bound of ['minimum','maximum']){
+    if(field[bound]===undefined)continue;
+    if(!['int','double'].includes(type)||!Number.isFinite(field[bound])||type==='int'&&!Number.isSafeInteger(field[bound]))
+      throw valueProblem('范围边界必须与数字字段类型一致。','fields.'+key+'.'+bound);
+    result[bound]=field[bound];
+  }
+  if(result.minimum>result.maximum)throw valueProblem('最小值不能大于最大值。','fields.'+key);
   if (field.default !== undefined) result.default = clone(field.default);
   return result;
 }
@@ -129,7 +140,8 @@ export class PropertySchemaStore {
 
   list(documentId) {
     const record = this.get(documentId);
-    return { types: clone(record.types), instances: clone(record.instances), schemaVersion: record.schemaVersion, updatedAt: record.updatedAt };
+    return { types: clone(record.types), instances: clone(record.instances), schemaVersion: record.schemaVersion, updatedAt: record.updatedAt,
+      ...(record.mode ? {mode:clone(record.mode)} : {}) };
   }
   contentVersion(documentId) {return this.versions.get(documentId)||0;}
 
@@ -159,9 +171,14 @@ export class PropertySchemaStore {
       if(!["active","orphaned","conflict","superseded","needs-review"].includes(state)) throw new Error("Invalid property instance state.");
       const typeVersion=item.typeVersion ?? type.version;
       if(!Number.isSafeInteger(typeVersion) || typeVersion<1 || typeVersion>type.version) throw new Error("Invalid instance type version.");
-      return {instanceId,typeId:type.typeId,typeKey:type.key,typeVersion,name:text(item.name,"instance.name",160),value:this.validateValue(type,item.value),...association,state,...(item.stateReason ? {stateReason:optionalText(item.stateReason)} : {}),createdAt:optionalText(item.createdAt,64)||now(),updatedAt:optionalText(item.updatedAt,64)||now()};
+      const value=this.validateValue(type,item.value);
+      const integrationLine=normalizeHfem3dIntegrationLine(item.integrationLine,type.key,value.num_modes);
+      return {instanceId,typeId:type.typeId,typeKey:type.key,typeVersion,name:text(item.name,"instance.name",160),value,...(integrationLine?{integrationLine}:{}),...association,state,...(item.stateReason ? {stateReason:optionalText(item.stateReason)} : {}),createdAt:optionalText(item.createdAt,64)||now(),updatedAt:optionalText(item.updatedAt,64)||now()};
     });
-    return {schemaVersion:input.schemaVersion,types,instances,updatedAt:optionalText(input.updatedAt,64)||now()};
+    const mode=input.mode;
+    if(mode&&(!Number.isSafeInteger(mode.version)||mode.version<1||![null,"hfem3d"].includes(mode.solver)))throw Error("无效的求解器模式快照。");
+    return {schemaVersion:input.schemaVersion,types,instances,updatedAt:optionalText(input.updatedAt,64)||now(),
+      ...(mode?{mode:{id:id(mode.id,"mode.id"),version:mode.version,name:text(mode.name,"mode.name",160),solver:mode.solver}}:{})};
   }
 
   replaceSnapshot(documentId,input,options={}) {
@@ -174,6 +191,18 @@ export class PropertySchemaStore {
 
   reset(documentId) {
     return this.replaceSnapshot(id(documentId||'default','documentId'),defaultState());
+  }
+
+  switchMode(documentId, profile, { confirmed = false } = {}) {
+    const previous=this.get(documentId);
+    if((previous.mode?.id??"general")===profile.id&&(previous.mode?.version??1)===profile.version)return this.list(documentId);
+    if(previous.instances.length&&!confirmed)throw Object.assign(Error("此工程已有属性实例，请确认清除后再切换模式。"),{code:"SOLVER_MODE_CONFIRM_REQUIRED"});
+    const record=defaultState();
+    if(profile.id!=="general"){
+      record.mode={id:profile.id,name:profile.name,version:profile.version,solver:profile.solver};
+      for(const type of profile.types)this.createTypeIn(record,type);
+    }
+    return this.replaceSnapshot(documentId,record);
   }
 
   createType(documentId, input = {}) {
@@ -269,33 +298,68 @@ export class PropertySchemaStore {
       if (field.type === "enum" && !field.options.includes(String(current))) throw new Error(`value.${field.key} must be one of the enum options.`);
       if (field.type === "expression" && typeof current !== "string") throw new Error(`value.${field.key} must be an expression string.`);
     }
+    for(const field of type.fields){
+      if(value[field.key]===undefined||field.minimum===undefined&&field.maximum===undefined)continue;
+      const path='value.'+field.key,current=Number(value[field.key]);
+      if(field.minimum!==undefined&&current<field.minimum)throw valueProblem(path+' must be at least '+field.minimum+'.',path);
+      if(field.maximum!==undefined&&current>field.maximum)throw valueProblem(path+' must be at most '+field.maximum+'.',path);
+    }
     return clone(value);
   }
 
   createInstance(documentId, input = {}) {
-    return this.mutate(documentId,record=>{
+    return this.mutate(documentId,record=>this.applyCreateInstance(record,input));
+  }
+
+  previewInstance(documentId, action, input) {
+    const current=this.get(documentId);
+    const record={...current,instances:action==='create'?[...current.instances]:
+      current.instances.map(item=>item.instanceId===input.instanceId?{...item}:item)};
+    if(action==='create'){
+      const candidate=this.applyCreateInstance(record,input);
+      delete candidate.instanceId;
+      return clone(candidate);
+    }
+    return clone(this.applyUpdateInstance(record,input));
+  }
+
+  applyCreateInstance(record,input) {
+    if(input.valuePatch!==undefined||input.integrationLinePatch!==undefined)
+      throw valueProblem('新建实例需要完整参数，不接受补丁。','value');
     const type = this.findType(record, input);
     const association = normalizeAssociation(type,input);
     const value = this.validateValue(type, input.value || {});
-    const item = { instanceId: makeId("prop"), typeId: type.typeId, typeKey: type.key, typeVersion: type.version, name: text(input.name || `${type.name} ${record.instances.filter((candidate) => candidate.typeId === type.typeId).length + 1}`, "name", 160), value, ...association, state: "active", createdAt: now(), updatedAt: now() };
+    const integrationLine=normalizeHfem3dIntegrationLine(input.integrationLine,type.key,value.num_modes);
+    const item = { instanceId: makeId("prop"), typeId: type.typeId, typeKey: type.key, typeVersion: type.version, name: text(input.name || `${type.name} ${record.instances.filter((candidate) => candidate.typeId === type.typeId).length + 1}`, "name", 160), value, ...(integrationLine?{integrationLine}:{}), ...association, state: "active", createdAt: now(), updatedAt: now() };
     record.instances.push(item); return item;
-    });
   }
 
   updateInstance(documentId, input = {}) {
-    return this.mutate(documentId,record=>{
+    return this.mutate(documentId,record=>this.applyUpdateInstance(record,input));
+  }
+
+  applyUpdateInstance(record,input) {
     const instanceId = id(input.instanceId, "instanceId");
     const item = record.instances.find((candidate) => candidate.instanceId === instanceId); if (!item) throw new Error("Property instance does not exist.");
     if (input.typeId !== undefined && String(input.typeId) !== item.typeId) throw new Error("Property instance type is immutable.");
     const type = record.types.find((candidate) => candidate.typeId === item.typeId); if (!type) throw new Error("Property type does not exist.");
     // Validate the complete edit before changing any persisted instance field.
-    const value = input.value !== undefined ? this.validateValue(type, input.value) : item.value;
+    const patch=(full,delta,previous,path,allowed)=>{
+      if(delta===undefined)return full===undefined?previous:full;
+      if(full!==undefined||!delta||typeof delta!=='object'||Array.isArray(delta)||!Object.keys(delta).length||
+        allowed&&Object.keys(delta).some(key=>!allowed.includes(key)))throw valueProblem('参数补丁无效，不能同时提供完整值与补丁。',path);
+      return {...previous,...delta};
+    };
+    const value = this.validateValue(type,patch(input.value,input.valuePatch,item.value,'value'));
+    const line=patch(input.integrationLine,input.integrationLinePatch,item.integrationLine,'integrationLine',['start_mm','end_mm']);
+    const integrationLine=normalizeHfem3dIntegrationLine(line,type.key,value.num_modes);
     const name = input.name !== undefined ? text(input.name, "name", 160) : item.name;
     const association = normalizeAssociation(type,input,item);
     Object.assign(item, { value, name, ...association });
+    if(integrationLine)item.integrationLine=integrationLine;
+    else delete item.integrationLine;
     if (input.target !== undefined || input.targets!==undefined) {item.state="active";delete item.stateReason;}
     item.updatedAt = now(); return item;
-    });
   }
 
   retargetInstance(documentId, input = {}) {

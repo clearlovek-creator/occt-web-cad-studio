@@ -1,6 +1,6 @@
 # OCCT Web CAD 前处理工作台
 
-工作台使用 OCCT 8.0 维护精确几何，Three.js 显示和拾取，Gmsh 执行网格任务，Pi 通过当前工程的 CAD MCP 工具进行辅助建模。当前正在按[前处理工业化改进路线](docs/INDUSTRIAL_PREPROCESSING_ROADMAP_zh.md)完善工程可靠性与交互，不包含仿真求解能力。
+工作台使用 OCCT 8.0 维护精确几何，Three.js 显示和拾取，Gmsh 执行网格任务，Pi 通过当前工程的 CAD MCP 工具辅助建模。工程可靠性与交互沿[前处理工业化改进路线](docs/INDUSTRIAL_PREPROCESSING_ROADMAP_zh.md)持续完善。高频仿真支持 [hfem3d 固定网格求解及 MCP 接口](docs/HFEM3D_INTEGRATION_zh.md)。
 
 ## 独立发布候选
 

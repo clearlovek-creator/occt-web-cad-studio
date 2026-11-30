@@ -245,7 +245,7 @@ async function assertModelVisible() {
       await page.getByRole('button', { name: '截图', exact: true }).click();
       assert.equal((await capture).suggestedFilename(), 'OCCT_Web_Studio_Viewport.png');
       const before = await viewport.boundingBox();
-      for (const name of ['隐藏工程管理', '隐藏属性面板', '隐藏命令面板', '隐藏消息面板']) await page.getByRole('button', { name, exact: true }).click();
+      for (const name of ['隐藏工程管理', '隐藏命令面板', '隐藏消息面板']) await page.getByRole('button', { name, exact: true }).click();
       const after = await viewport.boundingBox();
       assert.ok(after.width > before.width + 500 && after.height > before.height + 100);
       await page.getByRole('button', { name: '面板设置', exact: true }).click();

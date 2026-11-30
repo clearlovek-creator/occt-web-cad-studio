@@ -115,7 +115,9 @@ export async function executeMcpModelingTask({root,command,fetchImpl=fetch,signa
     if(packet.response.ok&&packet.payload.ok===true) {
       try {return success(packet.payload);}catch {throw error('MCP_TASK_RESULT_UNCONFIRMED','提交回执与原工程或请求不符，请核对原任务。');}
     }
-    throw terminalError();
+    const failure=terminalError();
+    if(typeof packet.payload.fieldPath==='string'&&packet.payload.fieldPath.length<=256)failure.fieldPath=packet.payload.fieldPath;
+    throw failure;
   } finally {
     finished=true;signal?.removeEventListener('abort',stopped);await cancelling;
     // No retry of registration, command or cancellation, including a lost cancel reply.

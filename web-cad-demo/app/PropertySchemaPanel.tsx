@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { instanceTargets,schemaCommand as run, usePropertySchema, type PropertyField, type PropertyInstance, type PropertyTarget, type PropertyType, type PropertyMigration } from "./model/property-schema";
+import { instanceTargets,schemaCommand as run, usePropertySchema, type PropertyField, type PropertyInstance, type PropertyTarget, type PropertyType, type PropertyMigration, type WavePortIntegrationLine } from "./model/property-schema";
 import {MAX_PROPERTY_TARGETS,propertyTargetKey} from '../shared/property-targets.mjs';
 import { normalizePropertyFields, parsePropertyValue } from "./model/property-field-values";
 
@@ -52,7 +52,7 @@ function FieldEditor({ fields, onChange, stateToken, lockedKeys = [] }: { fields
 }
 
 export function PropertyTypeManagerPanel({ initialTypeId }: { initialTypeId?: string | null }) {
-  const { types, instances, stateToken, refresh, error: loadError } = usePropertySchema();
+  const { types, instances, stateToken, refresh, error: loadError, mode } = usePropertySchema();
   const [selectedTypeId, setSelectedTypeId] = useState(initialTypeId || "");
   type TypeDraft = Pick<PropertyType, "key" | "name" | "description" | "targetScope" | "association" | "fields" | "targetMode" | "splitPolicy"> & { recordId: string; baseStateToken?:string };
   const [draft, setDraft] = useState<TypeDraft | null>(null);
@@ -89,6 +89,15 @@ export function PropertyTypeManagerPanel({ initialTypeId }: { initialTypeId?: st
   } catch (reason) { setError(reason instanceof Error ? reason.message : "属性类型保存失败"); } finally { setBusy(false); } };
   const exportTypes = async () => { setBusy(true); setError(null); try { const result = await run("property.package.export"); const url = URL.createObjectURL(new Blob([JSON.stringify(result.package, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "cad-property-types.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (reason) { setError(String(reason)); } finally { setBusy(false); } };
   const importTypes = async (file: File) => { setBusy(true); setError(null); try { if(!stateToken)throw new Error("请等待属性载入。");await run("property.package.import", {}, { package: JSON.parse(await file.text()), conflict: "skip" },stateToken);await refresh();setMessage("属性类型文件已恢复，同名类型保留现有定义。"); } catch (reason) { setError(String(reason)); } finally { setBusy(false); } };
+  if(mode)return <section className="panel-section property-type-manager" data-testid="property-type-manager">
+    <div className="section-heading compact"><div><h2>属性类型 · {mode.name}</h2><small>模板 V{mode.version}。工程中的类型为只读，可在仿真管理中配置模板。</small></div></div>
+    <div className="schema-toolbar"><button type="button" disabled={busy} onClick={()=>void exportTypes()}>导出类型文件</button></div>
+    {types.map(t=><details key={t.typeId} open={t.typeId===initialTypeId||undefined}><summary>{t.name} · {t.targetScope}</summary>
+      {t.description&&<p className="panel-copy">{t.description}</p>}
+      <ul>{t.fields.map(f=><li key={f.key}>{f.label} · {f.type}{f.required?" · 必填":""}</li>)}</ul>
+    </details>)}
+    {(error||loadError)&&<p className="property-error" role="alert">{error||loadError}</p>}
+  </section>;
   return <section className="panel-section property-type-manager" data-testid="property-type-manager">
     <div className="section-heading compact"><div><h2>{selectedTypeId ? `编辑类型 · ${selectedType?.name || typeName || selectedTypeId}` : "新建属性类型"}</h2><small>每种类型可创建多个独立实例，统一挂在工程树的类型节点下。</small></div></div>
     <div className="schema-toolbar"><button disabled={busy} onClick={() => void exportTypes()}>导出类型文件</button><label className="file-action">导入类型文件<input disabled={busy} type="file" accept="application/json,.json" onChange={(event) => { const file = event.target.files?.[0]; if (file) void importTypes(file); event.currentTarget.value = ""; }} /></label></div>
@@ -120,7 +129,7 @@ export function PropertySchemaPanel({ selectedTarget, onSelectTarget,onSelectTar
   const { types, instances, stateToken, refresh, error: loadError } = usePropertySchema();
   const [editingId, setEditingId] = useState(initialInstanceId || "");
   const [typeId, setTypeId] = useState(initialTypeId || "");
-  type InstanceDraft = { recordId: string; name: string; values: Record<string, unknown>; target: PropertyTarget;targets?:NonNullable<PropertyTarget>[]; targetEdited?: boolean; baseStateToken?:string; typeSnapshot?:PropertyType };
+  type InstanceDraft = { recordId: string; name: string; values: Record<string, unknown>; integrationLine?:{start:string;end:string}; target: PropertyTarget;targets?:NonNullable<PropertyTarget>[]; targetEdited?: boolean; baseStateToken?:string; typeSnapshot?:PropertyType };
   const [draft, setDraft] = useState<InstanceDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,6 +140,8 @@ export function PropertySchemaPanel({ selectedTarget, onSelectTarget,onSelectTar
   const draftId = editingId ? `instance:${editingId}` : `new:${type?.typeId || ""}`;
   const current: InstanceDraft = draft?.recordId === draftId ? draft : { recordId: draftId, name: instance?.name || "", values: initialValues(type, instance), target: instance?.target || null,targets:instanceTargets(instance), baseStateToken:stateToken, typeSnapshot:type };
   const { name, values, target } = current;
+  const wavePort=type?.key==="hfem3d.wave_port";
+  const line=current.integrationLine??{start:instance?.integrationLine?.start_mm.join(", ")??"",end:instance?.integrationLine?.end_mm.join(", ")??""};
   const update = (patch: Partial<InstanceDraft>) => setDraft((previous) => ({ ...(previous?.recordId === draftId ? previous : current), ...patch }));
   const setName = (name: string) => update({ name });
   const setValues = (values: Record<string, unknown>) => update({ values });
@@ -155,7 +166,13 @@ export function PropertySchemaPanel({ selectedTarget, onSelectTarget,onSelectTar
       const parsed=parsePropertyValue(field,values[field.key]);
       if(parsed!==undefined)value[field.key]=parsed;
     }
-    const result = await run(editingId ? "property.instance.update" : "property.instance.create", editingId ? { instanceId: editingId } : {}, { typeId: type.typeId, name: name.trim() || `${type.name} ${instances.filter((item) => item.typeId === type.typeId).length + 1}`, value, ...(!editingId || current.targetEdited ? multiple?{targets}:{target} : {}) },current.baseStateToken);
+    let integrationLine:WavePortIntegrationLine|null=null;
+    if(wavePort&&(line.start.trim()||line.end.trim())){
+      if(Number(value.num_modes)!==1)throw new Error("积分线仅用于单模 TEM 波端口。请设为单模，或清除积分线。");
+      const endpoint=(label:string,text:string)=>parsePropertyValue({key:"integrationLine",label,type:"vector3",required:true},text.replaceAll("，",",")) as (number|string)[];
+      integrationLine={start_mm:endpoint("积分线起点",line.start),end_mm:endpoint("积分线终点",line.end)};
+    }
+    const result = await run(editingId ? "property.instance.update" : "property.instance.create", editingId ? { instanceId: editingId } : {}, { typeId: type.typeId, name: name.trim() || `${type.name} ${instances.filter((item) => item.typeId === type.typeId).length + 1}`, value, ...(wavePort?{integrationLine}:{}), ...(!editingId || current.targetEdited ? multiple?{targets}:{target} : {}) },current.baseStateToken);
     if (result.instance) setEditingId(result.instance.instanceId); await refresh();setDraft(null); setMessage("实例已保存，工程树已同步。");
   } catch (reason) { setError(reason instanceof Error ? reason.message : "属性实例保存失败"); } finally { setBusy(false); } };
   return <section className="panel-section property-schema-panel" data-testid="property-schema-panel">
@@ -176,6 +193,13 @@ export function PropertySchemaPanel({ selectedTarget, onSelectTarget,onSelectTar
           {field.type === "bool" ? <input aria-label={field.label} type="checkbox" checked={values[field.key] === true} onChange={(event) => change(event.target.checked)} /> : field.type === "enum" ? <select aria-label={field.label} value={String(values[field.key] ?? "")} onChange={(event) => change(event.target.value)}>{!field.required && <option value="">未设置</option>}{field.options?.map((option) => <option key={option}>{option}</option>)}</select> : <input aria-label={field.label} type="text" inputMode={field.type === "double" || field.type === "int" ? "decimal" : undefined} required={field.required} placeholder={field.type === "expression" ? "变量或表达式" : "数值"} value={String(values[field.key] ?? "")} onChange={(event) => change(event.target.value)} />}
         </label>;
       })}</div>
+      {wavePort&&<fieldset className="schema-association" aria-label="波端口积分线">
+        <legend>积分线（可选）</legend>
+        <p className="panel-copy">随当前 WavePort 实例保存。全局 XYZ 用逗号分隔，纯数字按 mm，也可引用工程长度变量。留空使用默认极性。仅单模 TEM 生效。</p>
+        <label className="single-field"><span>起点 XYZ (mm)</span><input aria-label="积分线起点" value={line.start} placeholder="innerWidth / 2, 2 mm, 0" onChange={event=>update({integrationLine:{...line,start:event.target.value}})}/></label>
+        <label className="single-field"><span>终点 XYZ (mm)</span><input aria-label="积分线终点" value={line.end} placeholder="0, 2 mm, 0" onChange={event=>update({integrationLine:{...line,end:event.target.value}})}/></label>
+        {(line.start||line.end)&&<button type="button" onClick={()=>update({integrationLine:{start:"",end:""}})}>清除积分线</button>}
+      </fieldset>}
       {type && type.association !== "none" && type?.targetScope !== "project" && (multiple?<fieldset className="schema-association" aria-label="属性关联集合"><legend>关联集合 · {type.targetScope} · {targets.length} 项</legend><p className="panel-copy">分裂策略：{type.splitPolicy==='all-descendants'?'跟随全部已验证后代':'人工复核'}。可保持窗口打开，在视口逐个选择并加入集合；最多 {MAX_PROPERTY_TARGETS} 项。</p><div className="schema-toolbar"><button type="button" disabled={stale||!selectedTarget||selectedTarget.kind!==type.targetScope} onClick={()=>{if(selectedTarget)addTargets([selectedTarget]);}}>添加当前选择</button><button type="button" disabled={stale||!targets.length||Boolean(instance&&instance.state!=='active'&&!current.targetEdited)} onClick={()=>onSelectTargets?.(targets)}>定位整个集合</button><button type="button" disabled={!targets.length} onClick={()=>setTargets([])}>清空集合</button></div><ul className="property-target-list" aria-label="关联成员">{targets.slice(0,100).map((item,index)=><li key={`${propertyTargetKey(item)}:${index}`}><div><strong>{index+1} · {item.bodyId}</strong><span>{item.topologyId||item.kind}</span>{!current.targetEdited&&instance?.association?.members?.[index]?.state!=='active'&&instance?.association?.members?.[index]&&<small>{instance.association.members[index].reason||'关联待复核'}</small>}</div><button type="button" aria-label={`移除关联成员 ${index+1}`} onClick={()=>setTargets(targets.filter((_,i)=>i!==index))}>移除</button></li>)}</ul>{targets.length>100&&<p className="panel-copy">显示前 100 项；保存保留全部 {targets.length} 项，不会截断集合。</p>}{!targets.length&&<p className="panel-copy">集合为空{type.association==='required'?'，保存前至少添加一项':'，可保持无几何关联'}。</p>}</fieldset>:<fieldset className="schema-association"><legend>几何关联 · {type?.targetScope}（{type?.association === "required" ? "必须" : "可选"}）</legend><div className="schema-toolbar"><button type="button" disabled={!selectedTarget || selectedTarget.kind !== type?.targetScope} title={selectedTarget?.kind !== type?.targetScope ? `请在视口中选择 ${type?.targetScope}` : "关联当前几何选择"} onClick={() => setTarget(selectedTarget)}>使用当前选择</button><button type="button" disabled={!target || Boolean(instance && instance.state !== "active" && !current.targetEdited)} title={instance?.state !== "active" && !current.targetEdited ? "请先选用一个候选或当前几何" : "定位已验证的关联"} onClick={() => onSelectTarget(target)}>定位并高亮</button>{type?.association === "optional" && <button type="button" onClick={() => setTarget(null)}>取消关联</button>}</div><p className="panel-copy">{target ? `${target.kind} · ${target.bodyId}${target.topologyId ? ` · ${target.topologyId}` : ""}` : "未关联几何，可保持窗口打开并在视口中选择。"}</p></fieldset>)}
       {type?.association === "none" && <p className="panel-copy">工程级实例，不关联几何。</p>}
       {instance && instance.state !== "active" && <section className="property-association-review" aria-label="属性关联待复核" role="status"><strong>{instance.state === "orphaned" ? "关联几何已删除" : "几何关联需要复核"}</strong><p>{instance.stateReason || "属性值已保留，请重新指定几何关联。"}</p><p>修改属性值不会改变原关联；选择新几何并保存后才会重新绑定。</p>{Boolean(instance.association?.candidates.length) && <details><summary>{instance.association!.candidates.length} 个真实血缘候选</summary><div className="association-candidates">{instance.association!.candidates.slice(0,100).map(candidate => <button type="button" key={`${candidate.bodyId}:${candidate.topologyId}`} onClick={() => { if(multiple)addTargets([candidate]);else setTarget(candidate); onSelectTarget(candidate); }}>{candidate.bodyId} · {candidate.topologyId} · {multiple?'定位并加入草稿':'定位并选用'}</button>)}</div>{instance.association!.candidates.length>100 && <p>仅列出前 100 项，其余请在视口中选择。</p>}</details>}</section>}

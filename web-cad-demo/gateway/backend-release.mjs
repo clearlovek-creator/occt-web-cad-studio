@@ -26,10 +26,12 @@ function sourceFiles(workspace) {
         for (const item of fileInventory(path.join(workspace, folder)))
             if (item.file.endsWith('.mjs'))
                 files.push({ ...item, file: folder + '/' + item.file });
-    const script = 'scripts/backend-server.mjs', file = path.join(workspace, script), stat = fs.lstatSync(file);
+    for(const script of ['scripts/backend-server.mjs','scripts/run-hfem3d.py']){
+    const file = path.join(workspace, script), stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1)
         throw fail('后台启动入口不是普通文件。');
     files.push({ file: script, bytes: stat.size, sha256: hashFile(file) });
+    }
     return bounded(files.sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 }
 function checkSyntax(runtime, files) {
@@ -52,7 +54,7 @@ function checkSyntax(runtime, files) {
             }catch(error){process.stderr.write(JSON.stringify({file,error:String(error.message).slice(0,300)}));process.exit(1);}
         }
     `;
-    const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--max-old-space-size=256', '--input-type=module', '-e', script], { input: JSON.stringify(files.map(file => path.join(runtime, file.file))), encoding: 'utf8', timeout: 30000, maxBuffer: 8192, windowsHide: true, env: { ...backendEnvironment(process.env), NODE_NO_WARNINGS: '1' } });
+    const result = spawnSync(process.execPath, ['--experimental-vm-modules', '--max-old-space-size=256', '--input-type=module', '-e', script], { input: JSON.stringify(files.filter(file=>file.file.endsWith('.mjs')).map(file => path.join(runtime, file.file))), encoding: 'utf8', timeout: 30000, maxBuffer: 8192, windowsHide: true, env: { ...backendEnvironment(process.env), NODE_NO_WARNINGS: '1' } });
     if (result.error || result.status !== 0)
         throw fail('后台模块语法检查失败或依赖校验不通过，未发布候选：' + String(result.stderr || result.error?.message || result.status).slice(0, 1000));
 }

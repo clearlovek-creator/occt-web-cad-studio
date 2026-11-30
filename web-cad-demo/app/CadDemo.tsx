@@ -21,7 +21,7 @@ import { CommandJournal, type JournalIdentity } from "./workbench/CommandJournal
 import {ModelingTaskStatus} from './workbench/ModelingTaskStatus';
 import {StepImportStatus} from './workbench/StepImportStatus';
 import { ProjectTree } from "./workbench/ProjectTree";
-import { usePropertySchema } from "./model/property-schema";
+import { schemaCommand, usePropertySchema, type PropertyInstance } from "./model/property-schema";
 import { pruneBodyRenderables } from "./model/render-cache";
 import { viewportHealth } from "./model/viewport-health";
 import {createViewportFrame} from './model/viewport-frame';
@@ -43,12 +43,15 @@ import { ProjectLoadStatus } from "./workbench/ProjectLoadStatus";
 import { OperationWindow } from "./workbench/OperationWindow";
 import { WorkbenchDialog } from "./workbench/WorkbenchDialog";
 import { StudioIcon } from "./workbench/StudioIcon";
-import { CommandDock, PropertiesDock, defaultStudioPanels, studioPanels, type SelectionDetails, type StudioPanel } from "./workbench/StudioPanels";
+import { SimulationModePanel } from "./workbench/SimulationModePanel";
+import { CommandDock, defaultStudioPanels, studioPanels, type SelectionDetails, type StudioPanel } from "./workbench/StudioPanels";
 import { PiModelingAgentPanel } from "./PiModelingAgentPanel";
 import { MeasurementPanel } from "./MeasurementPanel";
 import { measurementRows, type MeasurementSnapshot } from "./modeling/measurement";
 import { engineeringNumber } from "./modeling/engineering-number";
 import {canonicalPropertyHighlightTargets,makePropertyHighlight} from './modeling/property-highlight';
+import {createWavePortArrow} from './modeling/wave-port-arrow';
+import {propertyLengthCoordinates} from '../shared/property-vector.mjs';
 import type {PropertyTarget} from './model/property-schema';
 import { AgentProviderSettingsPanel } from "./AgentProviderSettingsPanel";
 import { MeshWorkbenchPanel } from "./MeshWorkbenchPanel";
@@ -162,7 +165,7 @@ const defaultBodyColor = 0x7b91aa;
 const defaultEdgeColor = 0x203040;
 const selectionColor = 0xffb14a;
 const selectionEmissive = 0x3a1b00;
-const dockedOperations = new Set<OperationKind>(["primitives", "surfaces", "transform", "boolean", "pattern", "patternCircular", "patternRectangular", "patternMirror", "fillet", "chamfer", "draft", "revolve", "offsetFeature", "generated", "history", "shapeCheck", "bodyAppearance"]);
+const dockedOperations = new Set<OperationKind>(["primitives", "surfaces", "transform", "boolean", "pattern", "patternCircular", "patternRectangular", "patternMirror", "fillet", "chamfer", "draft", "revolve", "offsetFeature", "generated", "history", "shapeCheck", "bodyAppearance", "properties"]);
 const wideOperations = new Set<OperationKind>(["mesh", "simulation", "workspace", "backups", "sources", "propertyTypes", "agentSettings"]);
 
 type DocumentOwner = { documentId: string; stateToken: string | null };
@@ -272,6 +275,8 @@ export default function CadDemo() {
   const edgeLinesRef = useRef<THREE.Line[]>([]);
   const faceHighlightRef = useRef<THREE.Mesh | null>(null);
   const propertyHighlightRef=useRef<THREE.Group|null>(null),propertyHighlightEpoch=useRef(0);
+  const wavePortArrowRef=useRef<THREE.Group|null>(null);
+  const [wavePortSelection,setWavePortSelection]=useState<{documentId:string;instanceId:string}|null>(null);
   const propertySelectionRef=useRef<{documentId:string;propertyKey:string;targets:NonNullable<PropertyTarget>[]} | null>(null);
   const propertySchemaKeyRef=useRef('');
   const gridRef = useRef<THREE.GridHelper | null>(null);
@@ -468,6 +473,12 @@ export default function CadDemo() {
   const [outputHeight, setOutputHeight] = useState(162);
   const outputResizeRef = useRef<{ y: number; height: number } | null>(null);
   const propertySchema = usePropertySchema(model?.revision, controllerState.documentId);
+  const selectedWavePort=wavePortSelection?.documentId===controllerState.documentId
+    ?propertySchema.instances.find(port=>port.instanceId===wavePortSelection.instanceId&&port.typeKey==='hfem3d.wave_port'&&port.state==='active'):undefined;
+  const selectPropertyInstance=useCallback((instance:PropertyInstance)=>{
+    setWavePortSelection(instance.typeKey==='hfem3d.wave_port'&&instance.state==='active'
+      ?{documentId:modelingController.getSnapshot().documentId,instanceId:instance.instanceId}:null);
+  },[]);
   const propertySchemaKey=useMemo(()=>JSON.stringify([propertySchema.types,propertySchema.instances]),[propertySchema.types,propertySchema.instances]);
   useEffect(()=>{propertySchemaKeyRef.current=propertySchemaKey;},[propertySchemaKey]);
   const [gridVisible, setGridVisible] = useState(true);
@@ -1444,6 +1455,7 @@ export default function CadDemo() {
   const handlePick = useCallback(
     (event: PointerEvent) => {
       if(preparationGroupRef.current)return;
+      setWavePortSelection(null);
       const mount = mountRef.current;
       const camera = cameraRef.current;
       if (!mount || !camera || bodyMeshesRef.current.length === 0 || !modelRef.current) return;
@@ -1519,6 +1531,7 @@ export default function CadDemo() {
   }, [applyBodySelection, ensureBodyPresentation,handlePreparationPreview]);
 
   const selectBodiesFromTree = useCallback(async (bodyId: string, options: { additive?: boolean; range?: boolean } = {}) => {
+    setWavePortSelection(null);
     handlePreparationPreview(null);
     selectionModeRef.current = "body";
     setSelectionMode("body");
@@ -1907,6 +1920,7 @@ export default function CadDemo() {
     };
 
     sceneRef.current = scene;
+    if(wavePortArrowRef.current)scene.add(wavePortArrowRef.current);
     cameraRef.current = camera;
     controlsRef.current = controls;
     // A replacement renderer owns a new Scene. Never reuse disposed Three.js
@@ -2065,6 +2079,7 @@ export default function CadDemo() {
       }
       if (!start) return;
       if (box?.active) {
+        setWavePortSelection(null);
         const picked = selectBodiesInRectangle(start, { x: event.clientX, y: event.clientY });
         const next = box.additive ? [...new Set([...selectedBodyIdsRef.current, ...picked])] : picked;
         applyBodySelection(next);
@@ -2220,6 +2235,45 @@ export default function CadDemo() {
       mount.removeChild(renderer.domElement);
     };
   }, [applyBodySelection, changeSelectionMode, displayModel, exitDragModeling, findBodyAtPointer, handlePick, selectBodiesInRectangle, renderModel, renderMeshResults, removeMeshGroup,removeQualityGroup,renderQualitySelection,removePreparationGroup,renderPreparationPreview,removePropertyHighlight,renderPropertySelection,viewportEpoch]);
+
+  useEffect(() => {
+    const line=selectedWavePort?.integrationLine,stateToken=controllerState.stateToken;
+    if(!line||!stateToken||propertySchema.stateToken!==stateToken)return;
+    const owner={documentId:controllerState.documentId,stateToken};
+    const mount=mountRef.current;
+    let cancelled=false,arrow:THREE.Group|undefined;
+    const resolvePoint=async(point:(number|string)[])=>{
+      const coordinates=propertyLengthCoordinates(point);
+      if(coordinates.every(value=>typeof value==='number'))return coordinates;
+      const result=await schemaCommand('property.vector.preview',{}, {value:coordinates},stateToken);
+      if(result.stateToken!==stateToken||result.vectorValue?.length!==3||!result.vectorValue.every(Number.isFinite))
+        throw new Error('未返回当前工程的有效端点坐标。');
+      return result.vectorValue;
+    };
+    void Promise.all([resolvePoint(line.start_mm),resolvePoint(line.end_mm)]).then(([start,end])=>{
+      const scene=sceneRef.current;
+      if(cancelled||!ownsDocumentState(owner)||!scene)return;
+      arrow=createWavePortArrow(start,end);
+      wavePortArrowRef.current=arrow;
+      scene.add(arrow);
+      if(mount){
+        mount.dataset.wavePortLinePort=selectedWavePort.name;
+        mount.dataset.wavePortLine=JSON.stringify([start,end]);
+      }
+      invalidateViewportRef.current();
+    }).catch(reason=>{
+      if(!cancelled&&ownsDocumentState(owner))
+        setError(`${selectedWavePort.name} 积分线无法显示。${reason instanceof Error?reason.message:''}`);
+    });
+    return ()=>{
+      cancelled=true;
+      if(arrow){
+        arrow.removeFromParent();disposeObject(arrow);wavePortArrowRef.current=null;
+        if(mount){delete mount.dataset.wavePortLine;delete mount.dataset.wavePortLinePort;}
+        invalidateViewportRef.current();
+      }
+    };
+  },[controllerState.documentId,controllerState.stateToken,propertySchema.stateToken,selectedWavePort]);
 
   const restoreOrCreateModel = useCallback(async function restoreOrCreateModel() {
     const documentId=modelingController.getSnapshot().documentId;
@@ -2974,10 +3028,8 @@ export default function CadDemo() {
     if (activeOperation === "bodyAppearance") { const body = model?.bodyMetadata?.find((item) => item.bodyId === appearanceBodyId); return body ? <BodyAppearancePanel key={body.bodyId} body={{ ...body, topologyRevision: body.topologyRevision || 0 }} materials={(model?.materials || []).map((item) => item.name)} onSave={(id,changes)=>updateBodyFromTree(id,changes,true)} /> : <p className="panel-copy">该 Body 已不存在。</p>; }
     if (activeOperation === "agentSettings") return <AgentProviderSettingsPanel />;
     if (activeOperation === "mesh") return <MeshWorkbenchPanel documentId={controllerState.documentId} geometry={model} revision={model?.revision ?? null} selectedBodyId={selectedBodyId || model?.bodyId || null} selectedFaceId={selectionMode === "face" && selectedId?.startsWith("face-") ? selectedId : null} latestResult={meshResults.at(-1)} onMeshResult={handleMeshResult} tasks={meshTasks} qualitySelection={qualitySelection} onLocateQuality={handleLocateQuality} onLocateCadFace={source=>void locateMeshSourceFace(source)} preparationPreviewId={preparationDisplay?.meshJob.jobId||null} onPreparationPreview={handlePreparationPreview} onLocateDiagnostic={target=>void locateDiagnostic(target)} />;
-    if (activeOperation === "simulation") return <section className="panel-section" aria-label="仿真运行状态">
-      <div className="section-heading compact"><div><h2>求解器未接入</h2><small>当前工程可以管理几何、网格和属性。接入求解器后，运行状态将在这里显示。</small></div></div>
-      <button type="button" className="secondary-action" onClick={() => { setPropertyTypeId(undefined); setActiveOperation("propertyTypes"); }}>查看工程属性类型</button>
-    </section>;
+    if (activeOperation === "simulation") return <SimulationModePanel key={controllerState.documentId} documentId={controllerState.documentId} jobs={meshTasks.jobs}
+      onTypes={()=>{setPropertyTypeId(undefined);setActiveOperation("propertyTypes");}} onMesh={()=>setActiveOperation("mesh")}/>;
     if (activeOperation === "agent") return <PiModelingAgentPanel revision={model?.revision ?? null} selection={selectedId && (selectedBodyId || model?.bodyId) ? { kind: selectionMode, bodyId: selectedBodyId || model?.bodyId || "", topologyId: selectionMode === "body" ? undefined : selectedId } : null} onCommitted={(result) => handleDirectModel(result as ModelData)} />;
     if (activeOperation === "primitives") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="primitive" fixedKind={activeTool?.startsWith("primitive.")} initialPrimitive={activeTool?.startsWith("primitive.") ? activeTool.slice(10) as PrimitiveKind : "box"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
     if (activeOperation === "surfaces") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="surface" fixedKind={activeTool?.startsWith("surface.")} initialSurface={activeTool?.startsWith("surface.") ? activeTool.slice(8) as SurfaceKind : "rectangle"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
@@ -3183,13 +3235,14 @@ export default function CadDemo() {
       }} />
       <input ref={menuStepInputRef} type="file" accept=".step,.stp,application/step" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importStepFromMenu(file); }} />
 
-      <section className={"workbench" + (agentOpen ? " with-agent" : "")} data-left-dock={panelVisibility.tree || panelVisibility.properties} data-right-dock={agentOpen || panelVisibility.commands} style={{ "--project-dock-width": projectDockWidth + "px" } as React.CSSProperties}>
-        <aside className="project-dock split-tree-dock" aria-label="工程树与属性" hidden={!panelVisibility.tree && !panelVisibility.properties}>
+      <section className={"workbench" + (agentOpen ? " with-agent" : "")} data-left-dock={panelVisibility.tree} data-right-dock={agentOpen || panelVisibility.commands} style={{ "--project-dock-width": projectDockWidth + "px" } as React.CSSProperties}>
+        <aside className="project-dock split-tree-dock" aria-label="工程树" hidden={!panelVisibility.tree}>
           <div className="studio-tree-dock" hidden={!panelVisibility.tree}>
-            <ProjectTree projectName={projectName} variables={model?.variables || []} materials={model?.materials || []} coordinates={model?.coordinateSystems || []} types={propertySchema.types} instances={propertySchema.instances} stateToken={propertySchema.stateToken} features={model?.features || []} bodies={model?.bodyMetadata || []} busy={busy} error={propertySchema.error}
+            <ProjectTree projectName={projectName} variables={model?.variables || []} materials={model?.materials || []} coordinates={model?.coordinateSystems || []} types={propertySchema.types} instances={propertySchema.instances} stateToken={propertySchema.stateToken} simulationMode={propertySchema.mode} features={model?.features || []} bodies={model?.bodyMetadata || []} busy={busy} error={propertySchema.error}
             onEditData={openProjectData} onDeleteData={deleteProjectData}
             onEditType={(typeId) => { setPropertyTypeId(typeId); setActiveOperation("propertyTypes"); }}
             onEditInstance={(typeId, instanceId) => { setInstanceTypeId(typeId); setPropertyInstanceId(instanceId); setActiveOperation("properties"); }}
+            onSelectInstance={selectPropertyInstance}
             onOpenMesh={() => setActiveOperation("mesh")} onOpenSimulation={() => setActiveOperation("simulation")}
             onSelectTarget={selectTargetFromProperty} onSelectTargets={targets=>void selectTargetsFromProperty(targets)} onError={setError} query={treeQuery} onQuery={setTreeQuery} onHide={() => changePanel("tree", false)} geometry={
               <FeatureTree query={treeQuery} features={model?.features ?? []} bodies={(model?.bodyMetadata || []).map((body) => ({ ...body, topologyRevision: body.topologyRevision || 0 }))}
@@ -3208,11 +3261,10 @@ export default function CadDemo() {
               meshBodyVisibility={meshBodyVisibility} meshBodyPending={pendingMeshBodies} onMeshBodyVisibility={handleMeshBodyVisibility} busy={commandBusy} />
             } />
           </div>
-          <PropertiesDock details={details} hidden={!panelVisibility.properties} onClose={() => changePanel("properties", false)} />
         </aside>
         <div
           className="dock-resizer"
-          hidden={!panelVisibility.tree && !panelVisibility.properties}
+          hidden={!panelVisibility.tree}
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize project tree width"

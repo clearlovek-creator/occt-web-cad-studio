@@ -12,6 +12,7 @@ import {captureMeshInventory} from './mesh-admission.mjs';
 import {readMeshRenderChunk} from './mesh-render-store.mjs';
 import {MeshArtifactPool} from './mesh-artifact-pool.mjs';
 import {MeshComputeGate} from './mesh-compute-gate.mjs';
+import {buildHfem3dInput,MAX_HFEM_MSH_BYTES} from './hfem3d-export.mjs';
 import {meshCachePolicy} from './mesh-cache-capacity.mjs';
 import {normalizeMeshSizing,validateMeshSizingSource,resolveMeshSizing,validateMeshSizingReport} from '../shared/mesh-sizing.mjs';
 import {normalizeMeshStrategyRef} from '../shared/mesh-strategy.mjs';
@@ -302,6 +303,31 @@ export class ProjectMeshService {
   artifactFailure(error){const io=surfaceArtifactIO(error,{kind:DISCRETE_TETRA_TASK_KIND});if(io)return failure(503,io.code,io.error);return failure(error.code==='MESH_JOB_NOT_FOUND'?404:['MESH_ARTIFACT_INVALID','MESH_DERIVED_ARTIFACT_INVALID','MESH_SOURCE_STALE'].includes(error.code)?409:error.code==='MESH_ARTIFACT_CANCELLED'?499:503,error.code||'MESH_ARTIFACT_WORKER_FAILED',error.message);}
   async sealResult(job,result){const sealed=await this.artifacts.execute({operation:'seal',job,result});return sealed;}
   async outputAccess(filename,diagnostic=false,options={}){const id=filename.replace(/\.msh$/,''),documentId=this.jobs.get(id)?.documentId||this.assets?.registry.get(id)?.documentId;return this.withAssetAccess(documentId,()=>this.outputAccessRequest(filename,diagnostic,options));}
+  async hfem3dInput(documentId,jobId,view,schema){
+    return this.withAssetAccess(documentId,async()=>{
+      const unavailable=await this.catalogAccess();if(unavailable)return unavailable;
+      const job=this.jobs.get(jobId);
+      if(!job||job.documentId!==documentId)return failure(404,'MESH_JOB_NOT_FOUND','请选择当前工程的原生 CAD 体网格任务。');
+      if(job.kind!=='mesh'||job.state!=='complete'||job.deleting||this.descriptor(job,view).freshness.status!=='current')
+        return failure(409,'MESH_SOURCE_STALE','目前仅支持几何来源一致、已完成的原生 CAD 体网格。');
+      try{
+        const result=await this.readResult(job),proof=job.artifact?.mesh;
+        if(result.mesh?.dimension!==3||!meshAdmitted(result.mesh.admission))return failure(409,'MESH_ADMISSION_REQUIRED','请选择通过验收的四面体体网格。');
+        if(!proof||proof.bytes>MAX_HFEM_MSH_BYTES)return failure(409,'HFEM3D_MESH_LIMIT','hfem3d 导出暂支持不超过 24 MiB 的 MSH 文件。');
+        const handle=await fs.promises.open(this.store.output(job),'r');let bytes;
+        try{
+          const stat=await handle.stat();
+          if(!stat.isFile()||stat.size!==proof.bytes)return failure(409,'MESH_ARTIFACT_CHANGED','网格文件长度已变化。');
+          bytes=Buffer.alloc(proof.bytes);
+          const {bytesRead}=await handle.read(bytes,0,bytes.length,0);
+          if(bytesRead!==proof.bytes||crypto.createHash('sha256').update(bytes).digest('hex')!==proof.sha256)
+            return failure(409,'MESH_ARTIFACT_CHANGED','网格文件内容已变化。');
+        }finally{await handle.close();}
+        if(this.jobs.get(jobId)!==job||job.deleting||job.state!=='complete')return failure(409,'MESH_ARTIFACT_CHANGED','网格任务在转换过程中已变化。');
+        return {status:200,input:buildHfem3dInput(bytes,result.mesh.boundaryMapping,schema)};
+      }catch(error){return error.code==='HFEM3D_INPUT_INVALID'?failure(422,error.code,error.message):this.artifactFailure(error);}
+    });
+  }
   async outputAccessRequest(filename,diagnostic=false,{signal}={}){
     const catalogError=await this.catalogAccess();if(catalogError)return catalogError;
     const assetId=filename.replace(/\.msh$/,''),asset=this.assets?.registry.get(assetId);

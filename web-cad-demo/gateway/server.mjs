@@ -57,6 +57,12 @@ import {handleModelingTaskRoute,authorizeModelingTaskRequest} from './modeling-t
 import {ShutdownControl} from './shutdown-control.mjs';
 import { corsHeaders, resolveCorsOrigin } from "./cors.mjs";
 import { PropertySchemaStore } from "./property-schema-store.mjs";
+import { SolverModeLibrary } from "./solver-mode-library.mjs";
+import { Hfem3dRuns,hfem3dRunSummary } from "./hfem3d-runs.mjs";
+import { packHfem3dInput } from "./hfem3d-export.mjs";
+import { configureHfem3dInput } from "../shared/hfem3d-sweep.mjs";
+import { evaluateHfem3dIntegrationLine, resolveHfem3dLineExpressions } from "./hfem3d-line-expressions.mjs";
+import {hfem3dTemplateIssues,propertyAgentQuery,validateSolverProperty} from './simulation-property-contract.mjs';
 import {MeshStrategyStore} from './mesh-strategy-store.mjs';
 import {ProjectDataStore} from './project-data-store.mjs';
 import {meshStrategyHash} from './mesh-strategy-proof.mjs';
@@ -159,6 +165,8 @@ const agentConversations = new AgentConversationStore(dataDir);
 const agentRuns = new AgentRunStore(dataDir);
 const agentAudit = new AgentAuditStore(dataDir);
 const propertySchemaStore = new PropertySchemaStore(dataDir);
+const solverModeLibrary = new SolverModeLibrary(dataDir,propertySchemaStore);
+const hfem3dRuns = new Hfem3dRuns(dataDir);
 const propertyAssociationCache=new PropertyAssociationCache();
 const meshStrategyStore=new MeshStrategyStore(dataDir);
 const projectDataStore=new ProjectDataStore({propertySchemaStore,meshStrategyStore});
@@ -1250,6 +1258,7 @@ function finiteNumber(value, name) {
   return number;
 }
 
+const validSimulationRequestId=value=>typeof value==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
 function documentId(value = "default") {
   const id = String(value);
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("documentId is invalid.");
@@ -1269,8 +1278,11 @@ const PROPERTY_SCHEMA_OPERATIONS = new Set(["property.type.create", "property.ty
 const MESH_STRATEGY_OPERATIONS=new Set(['mesh.strategy.create','mesh.strategy.update','mesh.strategy.delete','mesh.strategy.list']);
 const READ_ONLY_OPERATIONS=new Set(["health.ping", "document.summary", "document.view", "document.preview", "document.naming.preview", "feature.input.preview", "body.presentation", "property.list", "property.type.list", "property.type.preview", "property.instance.list", "property.package.export", "geometry.check", "geometry.measure", "geometry.relation"]);
 KNOWN_OPERATIONS.add("property.type.preview");
+KNOWN_OPERATIONS.add("property.mode.switch");
+PROPERTY_SCHEMA_OPERATIONS.add("property.mode.switch");
 KNOWN_OPERATIONS.add("property.vector.preview");
 READ_ONLY_OPERATIONS.add("property.vector.preview");
+for(const operations of [KNOWN_OPERATIONS,PROPERTY_SCHEMA_OPERATIONS,READ_ONLY_OPERATIONS])operations.add('property.instance.preview');
 KNOWN_OPERATIONS.add("feature.input.preview");
 READ_ONLY_OPERATIONS.add('mesh.strategy.list');
 function isPropertySchemaOperation(operation) { return PROPERTY_SCHEMA_OPERATIONS.has(String(operation || "")); }
@@ -1649,6 +1661,18 @@ function propertyPayload(fields) {
   return { ...(fields.inputs || {}), ...(fields.parameters || {}) };
 }
 
+function propertyGatewayError(error){
+  return new GatewayRequestError(error.code||'PROPERTY_VALUE_INVALID',error.message,{
+    fieldPath:error.fieldPath||/^(value\.[\w.-]+|value|name|target|targets|instanceId|typeId)(?: |\.)/.exec(error.message)?.[1]||null,
+  });
+}
+
+async function evaluatePropertyVector(documentId,value){
+  const reply=await command('property.vector.preview',{documentId,parameters:{value}});
+  if(!reply.ok)throw Error(reply.error||'工程变量求值失败。');
+  return reply.vectorValue;
+}
+
 async function executePropertySchemaOperation(operation, fields) {
   const id = fields.documentId || "default";
   const payload = propertyPayload(fields);
@@ -1656,21 +1680,43 @@ async function executePropertySchemaOperation(operation, fields) {
   checkStatePrecondition(id, fields);
   const geometry=await command("document.summary",{documentId:id});
   if(!geometry.ok)throw new GatewayRequestError(geometry.code||'DOCUMENT_LOAD_FAILED',geometry.error||'工程几何未成功加载，属性操作已停止。');
+  if(propertySchemaStore.get(id).mode&&["property.type.create","property.type.update","property.type.delete","property.package.import"].includes(operation))
+    throw new GatewayRequestError("SOLVER_MODE_TYPE_LOCKED","当前模式的类型定义由模板维护，请在模式模板中修改。");
   if(!operation.endsWith(".list")&&operation!=="property.package.export"&&fields.baseRevision!==undefined&&fields.baseRevision!==geometry.revision)throw new GatewayRequestError("STALE_REVISION","几何已变化，请刷新工程后再修改属性。");
-  if (["property.instance.create","property.instance.update","property.instance.retarget"].includes(operation) && payload.target) {
+  const instanceEdit=['property.instance.create','property.instance.update','property.instance.preview'].includes(operation);
+  const targetsEdit=instanceEdit||operation==='property.instance.retarget';
+  if (targetsEdit && payload.target) {
     const checked=checkPropertyTarget(payload.target,geometry);
     if(!checked.ok)throw new GatewayRequestError("PROPERTY_TARGET_INVALID",checked.reason);
     payload.target=checked.target;
   }
-  if(["property.instance.create","property.instance.update","property.instance.retarget"].includes(operation) && payload.targets!==undefined){
+  if(targetsEdit && payload.targets!==undefined){
     if(!Array.isArray(payload.targets)||payload.targets.length>256)throw new GatewayRequestError('PROPERTY_TARGET_INVALID','关联集合最多包含 256 项。');
     payload.targets=payload.targets.map((target,index)=>{if(!target)throw new GatewayRequestError('PROPERTY_TARGET_INVALID',`关联集合第 ${index+1} 项为空。`);const checked=checkPropertyTarget(target,geometry);if(!checked.ok)throw new GatewayRequestError('PROPERTY_TARGET_INVALID',`关联集合第 ${index+1} 项：${checked.reason}`);if(!checked.target.bodyIdentity || (checked.target.kind!=='body'&&!checked.target.topologyIdentity))throw new GatewayRequestError('PROPERTY_TARGET_INVALID','关联集合需要提供持久对象身份的几何内核。');return checked.target;});
+  }
+  if(instanceEdit){
+    const preview=operation==='property.instance.preview';
+    const action=preview?payload.action:operation.split('.').at(-1);
+    if(!['create','update'].includes(action))throw new GatewayRequestError('PROPERTY_VALUE_INVALID','请选择 create 或 update。',{fieldPath:'action'});
+    if(preview&&!fields.baseStateToken)throw new GatewayRequestError('MISSING_STATE_TOKEN','请先查询当前工程状态。',{fieldPath:'baseStateToken'});
+    if(preview)checkSelectionPrecondition('property.instance.'+action,fields);
+    try{
+      const candidate=propertySchemaStore.previewInstance(id,action,payload);
+      validateSolverProperty(propertySchemaStore.get(id).mode,candidate);
+      const line=candidate.integrationLine?await evaluateHfem3dIntegrationLine(candidate,candidate.value.num_modes,value=>evaluatePropertyVector(id,value)):null;
+      if(preview)return {ok:true,protocolVersion:1,documentId:id,revision:geometry.revision,valid:true,
+        candidate,...(line?{resolvedIntegrationLine:line,meshCheck:'not-checked'}:{})};
+    }catch(error){throw propertyGatewayError(error);}
   }
   let value,resolvedPropertyListing;
   if (operation === "property.type.list" || operation === "property.instance.list") {
     const listing = resolveProjectProperties(id,geometry);
     resolvedPropertyListing=listing;
     value = operation === "property.type.list" ? { types: listing.types } : { instances: listing.instances };
+  } else if (operation === "property.mode.switch") {
+    if(!fields.baseStateToken)throw new GatewayRequestError("MISSING_STATE_TOKEN","请重新读取属性清单后再切换模式。");
+    try{const profile=solverModeLibrary.get(payload.modeId,payload.version);propertySchemaStore.switchMode(id,profile,{confirmed:payload.confirmed===true});value={};}
+    catch(error){throw new GatewayRequestError(error.code||'SOLVER_MODE_INVALID',error.message);}
   } else if (operation === "property.type.create") value = { type: propertySchemaStore.createType(id, payload) };
   else if (operation === "property.type.update") value = { type: propertySchemaStore.updateType(id, payload) };
   else if (operation === "property.type.preview") value = { migration: propertySchemaStore.previewTypeUpdate(id, payload) };
@@ -2503,7 +2549,17 @@ const server = createServer(async (request, response) => {
       const input = request.method === "POST" ? await readJson(request) : {};
       const id = documentId(input.documentId || url.searchParams.get("documentId") || "default");
       const query = { kind: input.kind || url.searchParams.get("kind") || "geometry-tree", bodyId: input.bodyId || url.searchParams.get("bodyId") || "", featureId: input.featureId || url.searchParams.get("featureId") || "" };
-      const result=await serializeDocument(id,async()=>{const view=await command("document.view",{documentId:id});if(!view.ok)throw new GatewayRequestError(view.code||"MODEL_QUERY_FAILED",view.error||"Could not query the CAD document.");return {...await summarizeAgentModelWithSpatial(id,view,query,true),stateToken:projectStateToken(id,historyFor(id))};});
+      const focused=['property-search','property-type-search','property-type','property-instance'].includes(query.kind);
+      if(focused){piCadSession(request,id);Object.assign(query,Object.fromEntries(['search','typeId','typeKey','instanceId','topologyId','offset','limit'].filter(key=>input[key]!==undefined).map(key=>[key,input[key]])));}
+      const result=await serializeDocument(id,async()=>{
+        if(focused&&input.baseStateToken!==undefined)checkStatePrecondition(id,input);
+        const view=await command(focused?'document.summary':'document.view',{documentId:id});
+        if(!view.ok)throw new GatewayRequestError(view.code||"MODEL_QUERY_FAILED",view.error||"Could not query the CAD document.");
+        const stateToken=projectStateToken(id,historyFor(id));
+        if(!focused)return {...await summarizeAgentModelWithSpatial(id,view,query,true),stateToken};
+        try{return {kind:query.kind,documentId:id,revision:view.revision,stateToken,...propertyAgentQuery(resolveProjectProperties(id,view),query)};}
+        catch(error){throw propertyGatewayError(error);}
+      });
       sendJson(response, 200, { ok: true, protocolVersion: 1, requestId: requestTraceId || null, documentId: id, query:result });
       return;
     }    if (request.method === "GET" && url.pathname === "/api/agent/resources") {
@@ -2777,6 +2833,7 @@ const server = createServer(async (request, response) => {
       try { validateCommandInput(input, operation); }
       catch (error) { noteRejectedWrite(input,operation,error); throw error; }
       const id = documentId(input.documentId);
+      if(operation==='property.instance.preview')piCadSession(request,id);
       if (["document.snapshot", "document.restore", "step.import", "step.export"].includes(operation))
         throw new Error("Use the dedicated persistence or STEP routes for this operation.");
       const {task,beforeExecute} = claimCommandTask(request,input,id,operation);
@@ -2815,6 +2872,105 @@ const server = createServer(async (request, response) => {
       // Mutation outcomes already carry their original commit state. Replacing
       // their history here would mix an old replayed model with a new event.
       sendJson(response, statusFor(result), task?{...result,modelingTask:modelingTasks.get(id,task.taskId)}:operation==='health.ping'?withHistoryState(result,id):result);
+      return;
+    }
+    if(url.pathname==='/api/simulation/modes'&&['GET','POST'].includes(request.method)){
+      if(request.method==='GET')sendJson(response,200,{ok:true,modes:solverModeLibrary.list()});
+      else{
+        authorizeModelingTaskRequest(request,webOrigin,port);
+        const input=await readJson(request);
+        try{sendJson(response,200,{ok:true,mode:solverModeLibrary.save(input)});}catch(error){sendJson(response,400,{ok:false,code:error.code||'SOLVER_MODE_INVALID',error:error.message});}
+      }
+      return;
+    }
+    const hfemRoute=/^\/api\/documents\/([A-Za-z0-9_-]{1,64})\/simulation\/hfem3d\/(describe|validate|export|runs)(?:\/([a-f0-9-]{36})(\/cancel)?)?$/.exec(url.pathname);
+    if(hfemRoute&&['GET','POST'].includes(request.method)){
+      const id=documentId(hfemRoute[1]),action=hfemRoute[2],runId=hfemRoute[3],cancel=Boolean(hfemRoute[4]);requestDocumentId=id;
+      piCadSession(request,id);
+      response.setHeader('Cache-Control','no-store');
+      if(action!=='runs'&&runId){sendJson(response,405,{ok:false,error:'无效的仿真任务操作。'});return;}
+      if(request.method==='GET'){
+        if(action==='describe'){
+          const info=await serializeDocument(id,async()=>{
+            const schema=propertySchemaStore.get(id),mode=schema.mode??null;
+            return {ok:true,documentId:id,stateToken:projectStateToken(id,historyFor(id)),mode,available:mode?.solver==='hfem3d'&&hfem3dRuns.available(),
+              capabilities:mode?.solver==='hfem3d'?{mesh:'fixed-tetrahedra',sweeps:['single','linear','log','list'],frequencyUnit:'Hz',maxSweepPoints:201,adaptiveMesh:false,wavePortIntegrationLine:'single-tem'}:null,
+              templateIssues:mode?.solver==='hfem3d'?hfem3dTemplateIssues(schema).slice(0,30):[]};
+          });
+          sendJson(response,200,info);return;
+        }
+        if(action==='runs'&&!cancel){
+          const requestId=url.searchParams.get('requestId');
+          if(requestId!==null&&(!validSimulationRequestId(requestId)||runId)){sendJson(response,400,{ok:false,code:'HFEM3D_INPUT_INVALID',error:'使用任务 ID 或请求 UUID 查询，不可同时指定。'});return;}
+          const summary=runId||requestId||url.searchParams.get('summary')==='1';
+          sendJson(response,200,{ok:true,documentId:id,available:hfem3dRuns.available(),run:summary?hfem3dRuns.find(id,{runId,requestId}):hfem3dRuns.read(id)});return;
+        }
+        sendJson(response,405,{ok:false,error:'此接口需要 POST。'});return;
+      }
+      authorizeModelingTaskRequest(request,webOrigin,port);
+      if(runId&&cancel){
+        const result=hfem3dRuns.cancel(id,runId);
+        sendJson(response,result.status,url.searchParams.get('summary')==='1'&&result.payload.ok?{ok:true,run:hfem3dRunSummary(result.payload.run)}:result.payload);return;
+      }
+      if(runId||action==='describe'){sendJson(response,405,{ok:false,error:'此接口需要 GET。'});return;}
+      const input=await readJson(request);
+      if(!/^mesh-[a-f0-9-]{36}$/.test(input?.jobId||'')||!(/^[a-f0-9]{64}$/.test(input?.baseStateToken||''))||
+          input.requestId!==undefined&&(!validSimulationRequestId(input.requestId)||action!=='runs')){
+        sendJson(response,400,{ok:false,code:'HFEM3D_INPUT_INVALID',error:'请指定当前工程的网格和状态。'});return;
+      }
+      if(input.integrationLines!==undefined){
+        sendJson(response,422,{ok:false,code:'HFEM3D_INTEGRATION_LINE_INVALID',error:'请在 WavePort 实例中保存积分线，仿真请求不再接受临时坐标。'});return;
+      }
+      const extra=Object.keys(input).filter(key=>!['jobId','baseStateToken','sweep','requestId'].includes(key));
+      if(extra.length){sendJson(response,422,{ok:false,code:'HFEM3D_INPUT_INVALID',fieldPath:extra[0],error:'该仿真参数不受支持。'});return;}
+      const preparedResult=await serializeDocument(id,async()=>{
+        piCadSession(request,id);
+        checkStatePrecondition(id,input);
+        const view=await command('document.summary',{documentId:id});
+        if(!view.ok)throw new GatewayRequestError(view.code||'DOCUMENT_LOAD_FAILED',view.error||'工程未加载。');
+        const schema=resolveProjectProperties(id,view);
+        if(schema.mode?.solver!=='hfem3d')return {status:409,payload:{ok:false,code:'SOLVER_MODE_REQUIRED',error:'当前工程未绑定 hfem3d。'}};
+        const issues=action==='export'?[]:hfem3dTemplateIssues(schema);
+        if(issues.length)return {status:422,payload:{ok:false,code:'HFEM3D_TEMPLATE_INCOMPATIBLE',error:'当前模板与 hfem3d 输入不兼容。',issues:issues.slice(0,30)}};
+        const prepared=await projectMeshes.hfem3dInput(id,input.jobId,view,schema);
+        if(!prepared.input)return prepared;
+        let configured;
+        try{
+          const evaluated=await resolveHfem3dLineExpressions(prepared.input.spec.ports,schema,value=>evaluatePropertyVector(id,value));
+          configured={...configureHfem3dInput(prepared.input,input.sweep,evaluated.lines),integrationLineInputs:evaluated.inputs};
+        }
+        catch(error){return {status:422,payload:{ok:false,code:error.code||'HFEM3D_SWEEP_INVALID',error:error.message,fieldPath:error.fieldPath??'sweep'}};}
+        if(action==='runs'){
+          const requestHash=input.requestId?createHash('sha256').update(stableJson({jobId:input.jobId,baseStateToken:input.baseStateToken,sweep:input.sweep??{kind:'single'}})).digest('hex'):undefined;
+          const started=hfem3dRuns.start(id,input.jobId,input.baseStateToken,configured,{requestId:input.requestId,requestHash});
+          return input.requestId&&started.payload.ok?{...started,payload:{ok:true,run:hfem3dRunSummary(started.payload.run)}}:started;
+        }
+        if(action==='validate')return {configured};
+        const body=packHfem3dInput(configured.input);
+        return {status:200,body,headers:{'Content-Type':'application/zip','Content-Length':body.length,'Content-Disposition':'attachment; filename="hfem3d-input.zip"','Cache-Control':'no-store'}};
+      });
+      let result=preparedResult;
+      if(preparedResult.configured){
+        const controller=new AbortController(),abort=()=>{if(!response.writableEnded)controller.abort();};
+        response.once('close',abort);
+        if(response.destroyed)controller.abort();
+        try{
+          result=await hfem3dRuns.validate(preparedResult.configured,controller.signal);
+          if(result.payload.ok){
+            checkStatePrecondition(id,input);
+            result.payload={...result.payload,documentId:id,jobId:input.jobId,stateToken:input.baseStateToken};
+          }else if(result.payload.code==='HFEM3D_NATIVE_VALIDATION_FAILED'){
+            const line=preparedResult.configured.integrationLineInputs.find(item=>result.payload.error.includes(item.port+': ')&&/integration.line/i.test(result.payload.error));
+            if(line){
+              result.payload.fieldPath='integrationLine';
+              result.payload.issues=[{instanceId:line.instanceId,fieldPath:'integrationLine',message:result.payload.error}];
+            }
+          }
+        }finally{response.off('close',abort);}
+      }
+      if(response.destroyed)return;
+      if(result.body){response.writeHead(result.status,{...corsHeaders(response._cadCorsOrigin||webOrigin),...result.headers});response.end(result.body);}
+      else sendJson(response,result.status,result.payload);
       return;
     }
     if (isProjectMeshRoute(request.method, url.pathname)) {
@@ -3072,13 +3228,13 @@ function shutdown(reason='signal') {
   server.closeIdleConnections();
   const ledgerErrors=agentRuns.stop();
   const sourceShutdown=Promise.allSettled([sourceRestores.close(),sourceAudits.close(),storageSourceAudits.close()]).then(async results=>{await sourceSwap.close();await sourceInspector.close();const failed=results.find(result=>result.status==='rejected');if(failed)throw failed.reason;});
-  const auxiliary=Promise.allSettled([piRuntime.close(),projectMeshes.closeAndWait(),projectBackupMaintenance.closeAndWait(),meshWorker.dispose(),sourceShutdown,pendingProjectInputs.close(),pendingStepInputs.close()]);
+  const auxiliary=Promise.allSettled([piRuntime.close(),projectMeshes.closeAndWait(),projectBackupMaintenance.closeAndWait(),meshWorker.dispose(),sourceShutdown,pendingProjectInputs.close(),pendingStepInputs.close(),hfem3dRuns.closeAndWait()]);
   const log=(phase,extra={})=>process.stdout.write(JSON.stringify({type:'cad.shutdown',phase,reason,...extra})+'\n');
   let finishing=false;
   const finish=(code)=>{
     if(finishing)return;finishing=true;
     const leave=()=>{stepImports.interruptActive();try{shutdownControl.record({state:code===0?'complete':'interrupted',reason,activeDocuments:runningDocuments.size,pendingRequests:workerPending()});}catch{log('report-unavailable');}shutdownControl.remove();log(code===0?'complete':'interrupted',{activeDocuments:runningDocuments.size,pendingRequests:workerPending()});process.exit(code);};
-    const live=[...new Set([...sourceSwap.children,...geometryChildren,...meshWorker.children,...projectMeshes.ownedChildren()])].filter(child=>child.exitCode==null&&child.signalCode==null&&child.pid!=null);
+    const live=[...new Set([...sourceSwap.children,...geometryChildren,...meshWorker.children,...projectMeshes.ownedChildren(),...hfem3dRuns.ownedChildren()])].filter(child=>child.exitCode==null&&child.signalCode==null&&child.pid!=null);
     if(!live.length){leave();return;}
     // Never release the data-directory writer while a tracked source/geometry/
     // mesh writer could still touch files. A stop timeout is not exit evidence.

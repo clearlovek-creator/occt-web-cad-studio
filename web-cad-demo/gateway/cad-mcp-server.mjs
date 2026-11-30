@@ -8,6 +8,7 @@ import {executeMcpModelingTask} from './cad-mcp-modeling-task.mjs';
 import {PI_BATCH_OPERATIONS, requiresPiWriteApproval} from './pi-write-approval.mjs';
 import {MESH_STRATEGY_OPTIONS_SCHEMA} from '../shared/mesh-strategy.mjs';
 import {MESH_MCP_TOOLS,callMeshMcpTool} from './cad-mcp-mesh-tasks.mjs';
+import {SIMULATION_MCP_TOOLS,callSimulationMcpTool} from './cad-mcp-simulation.mjs';
 
 const PROTOCOL_VERSION = "2024-11-05";
 const MCP_READ_ONLY_OPERATIONS = new Set([...CAD_OPERATION_CATALOG.filter((item) => item.readOnly).map((item) => item.operation), "geometry.check"]);
@@ -16,8 +17,8 @@ const createsPrimitive=operation=>operation.startsWith('primitive.')||operation.
 const OPTIONAL_FIELDS = {
   'mesh.strategy.update':{parameters:['name','options']},
   "property.type.create": {parameters:["targetMode","splitPolicy","description"]},
-  "property.instance.create": {parameters:["target","targets"]},
-  "property.instance.update": {parameters:["name","value","target","targets"]},
+  "property.instance.create": {parameters:["target","targets","integrationLine"]},
+  "property.instance.update": {parameters:["name","value","valuePatch","target","targets","integrationLine","integrationLinePatch"]},
   "property.instance.retarget": {parameters:["target","targets"]},
   "coordinate.set": { parameters: ["kind","origin","xAxis","yAxis","xPoint","planePoint","referenceBodyId","referenceTopologyId","associationMode","preserveReference","copyReferenceFrom"] },
   "transform.coordinate": { parameters: ["sourceCoordinateSystemId", "targetCoordinateSystemId"] },
@@ -62,6 +63,11 @@ const REQUIRED_FIELDS = {
   "property.package.import": { parameters: ["package"] },
 };
 
+const linePoint={type:'array',minItems:3,maxItems:3,items:{anyOf:[{type:'number'},{type:'string',minLength:1,maxLength:512}]}};
+const lineProperties={start_mm:linePoint,end_mm:linePoint};
+const lineSchema={type:'object',required:['start_mm','end_mm'],properties:lineProperties,additionalProperties:false};
+const linePatchSchema={type:'object',minProperties:1,properties:lineProperties,additionalProperties:false};
+
 function operationInputSchema(operation, nativeCapabilities) {
   const required = REQUIRED_FIELDS[operation] || {};
   const isBoolean=operation.startsWith('boolean.');
@@ -78,6 +84,9 @@ function operationInputSchema(operation, nativeCapabilities) {
       : field==="associationMode" ? {type:"string",enum:["associative","snapshot"]}
       : field==="targetMode" ? {type:"string",enum:["single","multiple"]}
       : field==="splitPolicy" ? {type:"string",enum:["review","all-descendants"]}
+      : field==="integrationLine" ? {anyOf:[lineSchema,{type:'null'}]}
+      : field==="integrationLinePatch" ? linePatchSchema
+      : field==="valuePatch" ? {type:'object',minProperties:1}
       : field==="targets" ? {type:"array",maxItems:256,items:{type:"object",properties:{kind:{type:"string",enum:["body","face","edge"]},bodyId:{type:"string"},topologyId:{type:"string"},topologyRevision:{type:"integer"},bodyIdentity:{type:"string"},topologyIdentity:{type:"string"}},required:["kind","bodyId"],additionalProperties:false}}
       : field==="placement" ? {type:"string",enum:operation==="detail.loft"?["actual","z-spacing"]:["actual","align-start"]}
       : field==="frame" ? {type:"string",enum:["corrected-frenet","frenet"]}
@@ -113,18 +122,32 @@ function operationInputSchema(operation, nativeCapabilities) {
 }
 const queryTool = {
   name: "query_model",
-  description: "Read the active CAD document, including Body/Feature tree, project data, topology, and current revision. This tool never changes geometry.",
+  description: "Read the active CAD document. For custom properties use property-search or property-type-search with filters and pagination, property-instance with instanceId for actual values, and property-type with typeId or typeKey for fields, meaning and solver constraints. This tool never changes geometry.",
   inputSchema: {
     type: "object",
     properties: {
-      kind: { type: "string", enum: ["geometry-tree", "body", "feature", "variables", "materials", "coordinates", "property-types", "properties", "history"], description: "Use geometry-tree for spatial overview, body for one Body, feature with featureId for exact stored parameters and section identities; other scopes read existing project data." },
+      kind: { type: "string", enum: ["geometry-tree", "body", "feature", "variables", "materials", "coordinates", "property-types", "properties", "property-search", "property-type-search", "property-instance", "property-type", "history"], description: "Use geometry-tree for spatial overview, body for one Body, feature with featureId for exact stored parameters and section identities." },
       bodyId: { type: "string", description: "Required when kind is body." },
       featureId: { type: "string", description: "Required when kind is feature." },
+      instanceId:{type:'string'},typeId:{type:'string'},typeKey:{type:'string'},topologyId:{type:'string'},search:{type:'string',maxLength:160},
+      offset:{type:'integer',minimum:0},limit:{type:'integer',minimum:1,maximum:50},
+      baseStateToken:{type:'string',pattern:'^[a-f0-9]{64}$',description:'Snapshot returned by the first page. Supply it when fetching further pages or exact details from that observation.'},
     },
     additionalProperties: false,
   },
 };
 
+const instancePreviewTool={
+  name:'property__instance__preview',operation:'property.instance.preview',readOnly:true,
+  description:'Validate a proposed create or update against the current property schema, project state and variables. Pass the same parameters as the matching write; for update supply inputs.instanceId. No write or mesh check.',
+  inputSchema:{type:'object',required:['baseStateToken','parameters'],additionalProperties:false,properties:{
+    baseStateToken:{type:'string',pattern:'^[a-f0-9]{64}$'},inputs:{type:'object',properties:{instanceId:{type:'string'}},additionalProperties:false},
+    parameters:{type:'object',required:['action'],additionalProperties:false,properties:{
+      action:{enum:['create','update']},typeId:{type:'string'},name:{type:'string'},value:{type:'object'},valuePatch:{type:'object',minProperties:1},
+      target:{},targets:{type:'array',maxItems:256},integrationLine:{anyOf:[lineSchema,{type:'null'}]},integrationLinePatch:linePatchSchema,
+    }},
+  }},
+};
 const commandTools = CAD_OPERATION_CATALOG.map(({ operation, mode }) => {
   const readOnly = MCP_READ_ONLY_OPERATIONS.has(operation);
   return ({
@@ -136,8 +159,11 @@ const commandTools = CAD_OPERATION_CATALOG.map(({ operation, mode }) => {
   mode,
   });
 });
-const toolByName = new Map([[queryTool.name, queryTool], ...commandTools.map((tool) => [tool.name, tool]),...MESH_MCP_TOOLS.map(tool=>[tool.name,tool])]);
+const extraTools=[instancePreviewTool,...MESH_MCP_TOOLS,...SIMULATION_MCP_TOOLS];
+const toolByName = new Map([[queryTool.name, queryTool], ...[...commandTools,...extraTools].map((tool) => [tool.name, tool])]);
 for(const tool of commandTools)if(tool.operation.startsWith('property.'))tool.description+=' Types default to single target. Create targetMode=multiple for an explicit homogeneous Body/Face/Edge collection; choose immutable splitPolicy=review or all-descendants (Face/Edge only). Collection instances use parameters.targets (0-256 observed members), never target; value-only edits omit geometry to preserve stored anchors. Query property-types/properties to inspect the current type and association status before editing.';
+for(const tool of commandTools)if(['property.instance.create','property.instance.update'].includes(tool.operation))
+  tool.description+=' Use property__instance__preview first if values or expressions are uncertain. integrationLine sets both endpoints, null clears, and omitted attributes stay unchanged. On update valuePatch changes only named values and integrationLinePatch changes one or both endpoints of an existing line.';
 for(const tool of commandTools)if(["detail.sweep","detail.pipe"].includes(tool.operation))tool.description+=" Either supply legacy pathX/pathY/pathZ, or observed pathBodyId with 1-32 ordered pathEdgeIds. Model paths use actual OCCT curves, require connected G1 tangency, and retain historical source identities. placement=actual requires the profile at the path start normal plane; placement=align-start explicitly moves/rotates a profile copy, not the source. frame is corrected-frenet or frenet; reverse flips the complete route. Planar profile holes are retained; sharp corners and singular/self-overlapping torus sections are rejected. Existing curved features are edited with feature.update parameters.sweepDefinition, omitting profile/path to retain their references.";
 
 const batchTool = {
@@ -153,7 +179,7 @@ const batchTool = {
 
 export function listCadMcpTools({nativeCapabilities, embeddedPi=false}={}) {
   const holes=loftHoleLimits(nativeCapabilities);
-  return [queryTool, ...commandTools,...MESH_MCP_TOOLS].map(({ name, description, inputSchema, operation, readOnly }) => ({ name,
+  return [queryTool, ...commandTools,...extraTools].map(({ name, description, inputSchema, operation, readOnly }) => ({ name,
     annotations:{readOnlyHint:name==='query_model'||Boolean(readOnly)},
     description:holes&&operation==='detail.loft'?description.replace('each with one closed boundary; holes and curved Faces are rejected','each with one outer boundary and optionally 1-16 explicitly corresponding inner loops; curved Faces are rejected')+' Through-hole capability is negotiated from the actual native process. Read geometry__measure with selectionType=face for boundaryLoops; map ALL inner loops exactly once with sections[].holeEdgeIds in consistent channel order across sections. Never guess nearest loops or drop holes to bypass a failure.':description+(operation==='feature.update'?' Edit an existing Loft with parameters.loftDefinition; retained {sectionId} entries preserve stored references. Query the feature first, keep its version and never replace opaque selectors.':holes&&operation==='geometry.measure'?' Face results include bounded boundaryLoops: exact displayed Edge membership, role, closure, validity, planarity and completeness; incomplete evidence is not a usable mapping.':''),
     inputSchema:['detail.loft','feature.update'].includes(operation)?operationInputSchema(operation,nativeCapabilities):inputSchema })).concat(embeddedPi?[batchTool]:[]);
@@ -169,9 +195,11 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
   }));
   const revisions=new Map();
   const remember=result=>{if(typeof result?.stateToken==='string'&&/^[a-f0-9]{64}$/.test(result.stateToken)&&Number.isInteger(result.revision)&&result.revision>=0){revisions.set(result.stateToken,result.revision);while(revisions.size>16)revisions.delete(revisions.keys().next().value);}return result;};
-  const queryCad=async args=>{
-    const response=await fetchImpl(`${root}/agent/model/query`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({documentId,kind:args?.kind||'geometry-tree',bodyId:args?.bodyId||'',featureId:args?.featureId||''})});
-    const result=await response.json();if(!response.ok||result?.ok===false)throw Object.assign(new Error(result?.error||`CAD query failed (${response.status})`),{code:result?.code});return remember(result.query||result);
+  const queryCad=async (args,signal)=>{
+    const focused=['property-search','property-type-search','property-type','property-instance'].includes(args?.kind);
+    const keys=['search','typeId','typeKey','instanceId','topologyId','offset','limit','baseStateToken'];
+    const response=await fetchImpl(`${root}/agent/model/query`,{method:'POST',headers:{'Content-Type':'application/json',...(focused?piHeaders:{})},...(signal?{signal}:{}),body:JSON.stringify({documentId,kind:args?.kind||'geometry-tree',bodyId:args?.bodyId||'',featureId:args?.featureId||'',...(focused?Object.fromEntries(keys.filter(key=>args[key]!==undefined).map(key=>[key,args[key]])):{})})});
+    const result=await response.json();if(!response.ok||result?.ok===false)throw Object.assign(new Error(result?.error||`CAD query failed (${response.status})`),{code:result?.code,fieldPath:result?.fieldPath});return remember(result.query||result);
   };
 
   async function callCadTool(name, args, signal) {
@@ -187,11 +215,12 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
     const tool = toolByName.get(name);
     if (!tool) throw new Error(`Unknown CAD MCP tool: ${name}`);
     if (name === "query_model") {
-      return queryCad(args);
+      return queryCad(args,signal);
     }
     // Retain explicit read-only access for older external clients. Pi sessions always use edit access.
     if (!tool.readOnly && activeMode === "plan") throw new Error(`Plan 模式为只读；${tool.operation||tool.name} 需要切换到 Edit 模式。`);
     if(MESH_MCP_TOOLS.includes(tool))return callMeshMcpTool({tool,args:args||{},root,documentId,fetchImpl,signal});
+    if(SIMULATION_MCP_TOOLS.includes(tool))return callSimulationMcpTool({tool,args,root,documentId,fetchImpl,piHeaders,signal});
     if(!tool.readOnly&&args?.baseStateToken===undefined){
       if(!createsPrimitive(tool.operation))throw Object.assign(new Error(SELECTION_STATE_POLICY.recovery),{code:'SELECTION_STATE_REQUIRED'});
       // Creation binds a new object, not old Face/Edge IDs. Capture an admission
@@ -218,7 +247,7 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
     const workerCapabilityPrecondition=needsHoles?loftCapabilityRequirement(await readMcpNativeCapabilities(root,fetchImpl)):undefined;
     let baseRevision=args?.baseRevision;
     if(baseRevision!==undefined&&(!Number.isInteger(baseRevision)||baseRevision<0))throw Object.assign(new Error('baseRevision 必须是读取时的非负整数修订号。'),{code:'MCP_REVISION_REQUIRED',retryableByModel:true});
-    if(needsNativeRevision(tool.operation)&&baseRevision===undefined){
+    if(!tool.readOnly&&needsNativeRevision(tool.operation)&&baseRevision===undefined){
       if(typeof args?.baseStateToken!=='string')throw Object.assign(new Error('该命令需要读取时的 baseRevision 或 baseStateToken；请先 query_model，不会猜用当前修订号。'),{code:'MCP_REVISION_REQUIRED',retryableByModel:true});
       if(!revisions.has(args.baseStateToken)){
         const observed=await queryCad({kind:'geometry-tree'});
@@ -235,9 +264,17 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
         ...(args?.baseStateToken !== undefined ? { baseStateToken: args.baseStateToken } : {}),
         ...(workerCapabilityPrecondition?{workerCapabilityPrecondition}:{}),
     };
-    if(!tool.readOnly)return write(command,signal);
+    if(!tool.readOnly){
+      const result=await write(command,signal);
+      if(['property.instance.create','property.instance.update','property.instance.retarget'].includes(tool.operation)){
+        const {ok,documentId,stateToken,revision,instance,modelingTask}=result;
+        return {ok,documentId,stateToken,revision,instance,modelingTask};
+      }
+      return result;
+    }
     const response = await fetchImpl(`${root}/commands`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { "Content-Type": "application/json",...(tool===instancePreviewTool?piHeaders:{}) },
+      ...(signal?{signal}:{}),
       body: JSON.stringify({
         protocolVersion: 1,
         documentId,
@@ -272,7 +309,7 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
     } catch (error) {
       if (method === "tools/call") {
         const stateError=["SELECTION_STATE_REQUIRED","PROJECT_STATE_CONFLICT","STALE_REVISION","REVISION_CONFLICT"].includes(error?.code);
-        const detail=error?.code?JSON.stringify({ok:false,code:error.code,error:error.message,...(error.outcome?{outcome:error.outcome}:{}),...(error.requestId?{requestId:error.requestId}:{}),...(error.modelingTask?{modelingTask:error.modelingTask}:{}),...(error.meshRequest?{meshRequest:error.meshRequest}:{}),...(error.recovery?{recovery:error.recovery}:{}),...(error.fieldPath?{fieldPath:error.fieldPath}:{}),...(error.selectionPaths?{selectionPaths:error.selectionPaths}:{}),...(stateError?{recovery:SELECTION_STATE_POLICY.recovery}:{}),retryableByModel:!stateError && error.retryableByModel===true}):error instanceof Error?error.message:String(error);
+        const detail=error?.code?JSON.stringify({ok:false,code:error.code,error:error.message,...(error.outcome?{outcome:error.outcome}:{}),...(error.requestId?{requestId:error.requestId}:{}),...(error.modelingTask?{modelingTask:error.modelingTask}:{}),...(error.meshRequest?{meshRequest:error.meshRequest}:{}),...(error.simulationRequest?{simulationRequest:error.simulationRequest}:{}),...(Array.isArray(error.issues)?{issues:error.issues.slice(0,30)}:{}),...(error.recovery?{recovery:error.recovery}:{}),...(error.fieldPath?{fieldPath:error.fieldPath}:{}),...(error.selectionPaths?{selectionPaths:error.selectionPaths}:{}),...(stateError?{recovery:SELECTION_STATE_POLICY.recovery}:{}),retryableByModel:!stateError && error.retryableByModel===true}):error instanceof Error?error.message:String(error);
         return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: detail }], isError: true } };
       }
       return { jsonrpc: "2.0", id: id ?? null, error: { code: -32603, message: error instanceof Error ? error.message : String(error) } };

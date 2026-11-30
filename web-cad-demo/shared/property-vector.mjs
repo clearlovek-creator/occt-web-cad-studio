@@ -24,3 +24,20 @@ export function splitPropertyVector(text) {
   }
   return depth === 0 ? [...parts, text.slice(start)] : [];
 }
+
+/** Prepare a global XYZ point in mm for the native vector evaluator.
+ * Bare numbers are mm. Adding zero length enforces units for expressions.
+ * @param {unknown} value
+ */
+export function propertyLengthCoordinates(value) {
+  if (!isPropertyVector(value)) throw new Error('坐标必须由三个数字或长度表达式组成。');
+  return value.map(part => {
+    if (typeof part === 'number') return part;
+    const text = part.trim();
+    if (/^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/.test(text) && Number.isFinite(Number(text))) return Number(text);
+    const expression = '(' + text + ') + 0 mm';
+    if (splitPropertyVector(text).length !== 1 || new TextEncoder().encode(expression).length > 512)
+      throw new Error('坐标表达式的括号不匹配、包含多余分隔符或过长。');
+    return expression;
+  });
+}

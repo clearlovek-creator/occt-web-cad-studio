@@ -41,6 +41,31 @@ test("one property type supports multiple independent instances and immutable ke
   assert.equal(extended.fields.length, 2);
 });
 
+test("a wave port integration line survives project reload and clear affects only its owning instance", () => {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),"cad-property-integration-line-"));
+  try{
+    const store=new PropertySchemaStore(root);
+    const type=store.createType("default",{key:"hfem3d.wave_port",targetScope:"face",association:"required",fields:[{key:"num_modes",type:"int",default:1}]});
+    const target={kind:"face",bodyId:"body-1",topologyId:"face-1"};
+    const line={start_mm:[0,"Width / 2",0],end_mm:[1.5,"Width / 2",0]};
+    const other={start_mm:[0,2,10],end_mm:[1.5,2,10]};
+    const p1=store.createInstance("default",{typeId:type.typeId,name:"P1",target,integrationLine:line});
+    const p2=store.createInstance("default",{typeId:type.typeId,name:"P2",target,integrationLine:other});
+    store.updateInstance("default",{instanceId:p1.instanceId,name:"Renamed"});
+    const restored=new PropertySchemaStore(root);
+    const get=id=>restored.list("default").instances.find(instance=>instance.instanceId===id);
+    assert.deepEqual(get(p1.instanceId).integrationLine,line);
+    assert.throws(()=>restored.updateInstance("default",{instanceId:p1.instanceId,value:{num_modes:2}}),{code:"HFEM3D_INTEGRATION_LINE_INVALID"});
+    restored.updateInstance("default",{instanceId:p1.instanceId,integrationLine:null});
+    assert.equal(get(p1.instanceId).integrationLine,undefined);
+    assert.deepEqual(get(p2.instanceId).integrationLine,other);
+  }finally{
+    assert.equal(path.dirname(root),path.resolve(os.tmpdir()));
+    assert.match(path.basename(root),/^cad-property-integration-line-/);
+    fs.rmSync(root,{recursive:true,force:true});
+  }
+});
+
 test("project properties can be unassociated and type packages round-trip", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "cad-property-package-"));
   const store = new PropertySchemaStore(root);
