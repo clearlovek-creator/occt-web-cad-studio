@@ -36,7 +36,7 @@ export const CAD_TOOL_OPERATION_MAP = Object.freeze({
   fillet_edge: Object.freeze({ operation: "detail.fillet", inputKeys: ["bodyId", "edgeId"], parameterKeys: ["radius"] }),
   chamfer_edge: Object.freeze({ operation: "detail.chamfer", inputKeys: ["bodyId", "edgeId"], parameterKeys: ["distance"] }),
   set_variable: Object.freeze({ operation: "variable.set", inputKeys: [], parameterKeys: ["name", "type", "expression"] }),
-  set_material: Object.freeze({ operation: "material.set", inputKeys: [], parameterKeys: ["name", "category", "relativePermittivity", "conductivity"] }),
+  set_material: Object.freeze({ operation: "material.set", inputKeys: [], parameterKeys: ["name", "category", "relativePermittivity", "relativePermeability", "lossTangent", "conductivity"] }),
   assign_material: Object.freeze({ operation: "body.update", inputKeys: ["bodyId"], parameterKeys: ["material"] }),
   set_coordinate_system: Object.freeze({ operation: "coordinate.set", inputKeys: [], parameterKeys: ["id", "name", "kind", "origin", "xAxis", "yAxis", "xPoint", "planePoint", "referenceBodyId", "referenceTopologyId", "associationMode", "preserveReference", "copyReferenceFrom"] }),
   set_property: Object.freeze({ operation: "property.set", inputKeys: ["kind", "bodyId", "topologyId"], parameterKeys: ["key", "type", "value"] }),

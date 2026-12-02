@@ -461,7 +461,16 @@ void MaterialStore::ResetDefaults()
   const auto add = [&](const std::string& name, const std::string& category, const double epsilon,
                        const double conductivity, const std::string& color)
   {
-    myRecords[name] = {name, category, epsilon, conductivity, color, true};
+    MaterialRecord record;
+    record.Name = name;
+    record.Category = category;
+    record.RelativePermittivity = epsilon;
+    record.RelativePermeability = 1.0;
+    record.LossTangent = 0.0;
+    record.Conductivity = conductivity;
+    record.Color = color;
+    record.BuiltIn = true;
+    myRecords[name] = record;
   };
   add("Vacuum", "vacuum", 1.0, 0.0, "#dbeafe");
   add("PEC", "conductor", 1.0, 1.0e30, "#b8c2cc");
@@ -478,8 +487,10 @@ void MaterialStore::Set(const MaterialRecord& record)
   if (record.Category != "vacuum" && record.Category != "dielectric" && record.Category != "conductor")
     throw CadError("INVALID_MATERIAL_CATEGORY", "Material category must be vacuum, dielectric or conductor.");
   if (!std::isfinite(record.RelativePermittivity) || record.RelativePermittivity <= 0.0
+      || !std::isfinite(record.RelativePermeability) || record.RelativePermeability <= 0.0
+      || !std::isfinite(record.LossTangent) || record.LossTangent < 0.0
       || !std::isfinite(record.Conductivity) || record.Conductivity < 0.0)
-    throw CadError("INVALID_MATERIAL_PROPERTY", "Material permittivity must be positive and conductivity cannot be negative.");
+    throw CadError("INVALID_MATERIAL_PROPERTY", "Material permittivity and permeability must be positive; loss tangent and conductivity cannot be negative.");
   if (record.Color.size() != 7 || record.Color[0] != '#'
       || !std::all_of(record.Color.begin() + 1, record.Color.end(), [](const unsigned char c) { return std::isxdigit(c); }))
     throw CadError("INVALID_MATERIAL_COLOR", "Material color must use #RRGGBB format.");
@@ -537,6 +548,8 @@ std::string MaterialStore::ToJson() const
     if (!first) out << ',';
     out << "{\"name\":\"" << JsonEscape(name) << "\",\"category\":\"" << JsonEscape(record.Category)
         << "\",\"relativePermittivity\":" << record.RelativePermittivity
+        << ",\"relativePermeability\":" << record.RelativePermeability
+        << ",\"lossTangent\":" << record.LossTangent
         << ",\"conductivity\":" << record.Conductivity << ",\"color\":\"" << JsonEscape(record.Color)
         << "\",\"builtIn\":" << (record.BuiltIn ? "true" : "false");
     if (!record.CustomProperties.empty())
@@ -573,6 +586,8 @@ void MaterialStore::FromJson(const JsonValue& value)
     record.Name = item.GetString("name");
     record.Category = item.GetStringOr("category", "dielectric");
     record.RelativePermittivity = item.GetNumberOr("relativePermittivity", 1.0);
+    record.RelativePermeability = item.GetNumberOr("relativePermeability", 1.0);
+    record.LossTangent = item.GetNumberOr("lossTangent", 0.0);
     record.Conductivity = item.GetNumberOr("conductivity", 0.0);
     record.Color = item.GetStringOr("color", "#7b91aa");
     if (const JsonValue* custom = item.Find("customProperties"))

@@ -159,7 +159,7 @@ export class PropertySchemaStore {
       if(!Number.isSafeInteger(item.version) || item.version<1) throw new Error("Invalid property type version.");
       for(const field of fields) if(field.default!==undefined) this.validateValue({fields:[{...field,required:false}]},{[field.key]:field.default});
       const definition=associationDefinition(item);if(input.schemaVersion===1&&definition.targetMode)throw new Error('Multiple-target properties require schemaVersion 2.');
-      return {typeId,key,name:text(item.name,"type.name",160),description:optionalText(item.description),targetScope:item.targetScope,association:item.association,...definition,fields,version:item.version,origin:optionalText(item.origin,64)||"project",createdAt:optionalText(item.createdAt,64)||now(),updatedAt:optionalText(item.updatedAt,64)||now()};
+      return {typeId,key,name:text(item.name,"type.name",160),description:optionalText(item.description),targetScope:item.targetScope,association:item.association,...definition,fields,version:item.version,origin:optionalText(item.origin,64)||"project",...(item.category?{category:optionalText(item.category,64)}:{}),createdAt:optionalText(item.createdAt,64)||now(),updatedAt:optionalText(item.updatedAt,64)||now()};
     });
     const byId=new Map(types.map(type=>[type.typeId,type]));
     const instances=input.instances.map(item=>{
@@ -223,7 +223,7 @@ export class PropertySchemaStore {
     if (!["none", "optional", "required"].includes(association)) throw new Error("association must be none, optional or required.");
     if (targetScope === "project" && association !== "none") throw new Error("project properties cannot require geometry association.");
     const definition=associationDefinition({...input,targetScope,association});if(definition.targetMode)record.schemaVersion=2;
-    const item = { typeId: makeId("ptype"), key, name: text(input.name || key, "name", 160), description: optionalText(input.description), targetScope, association, ...definition, fields, version: 1, origin: "project", createdAt: now(), updatedAt: now() };
+    const item = { typeId: makeId("ptype"), key, name: text(input.name || key, "name", 160), description: optionalText(input.description), targetScope, association, ...definition, fields, version: 1, origin: "project", ...(input.category ? {category: optionalText(input.category, 64)} : {}), createdAt: now(), updatedAt: now() };
     record.types.push(item); return item;
   }
 
@@ -262,6 +262,7 @@ export class PropertySchemaStore {
     }
     if (input.name !== undefined) item.name = text(input.name, "name", 160);
     if (input.description !== undefined) item.description = optionalText(input.description);
+    if (input.category !== undefined) { if (input.category === null || input.category === "") delete item.category; else item.category = optionalText(input.category, 64); }
     item.updatedAt = now(); return item;
   }
 

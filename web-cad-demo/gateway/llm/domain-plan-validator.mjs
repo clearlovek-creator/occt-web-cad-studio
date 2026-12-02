@@ -44,7 +44,7 @@ export function validateDomainPlanStep(operation, inputs, parameters, index) {
   } else if (operation === "material.set") {
     requiredText(parameters, "name", `${stepPath}.parameters`);
     if (parameters.category !== undefined && !["vacuum", "dielectric", "conductor"].includes(parameters.category)) throw new Error(`${stepPath}.parameters.category is invalid.`);
-    for (const field of ["relativePermittivity", "conductivity"]) if (parameters[field] !== undefined && !(typeof parameters[field] === "number" || (typeof parameters[field] === "string" && parameters[field].trim()))) throw new Error(`${stepPath}.parameters.${field} must be a number or expression.`);
+    for (const field of ["relativePermittivity", "relativePermeability", "lossTangent", "conductivity"]) if (parameters[field] !== undefined && !(typeof parameters[field] === "number" || (typeof parameters[field] === "string" && parameters[field].trim()))) throw new Error(`${stepPath}.parameters.${field} must be a number or expression.`);
   } else if (operation === "material.delete") {
     requiredText(inputs, "name", `${stepPath}.inputs`);
   } else if (operation === "material.property.set") {

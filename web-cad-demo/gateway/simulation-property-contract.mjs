@@ -2,23 +2,36 @@ import {BUILTIN_SOLVER_MODES} from '../shared/solver-modes.mjs';
 
 const definitions=BUILTIN_SOLVER_MODES.find(mode=>mode.id==='hfem3d').types;
 const roles={
-  analysis:'工程求解设置，每个工程仅一个。单频频率和默认外边界取自此实例。',
-  body:'在一个有四面体网格的实体上指定求解域及材料。理想导体不能同时求解体内部。',
+  analysis:'工程求解设置，每个工程仅一个。频率/扫频、默认外边界、自适应、平面波入射和单轴 PML 取自此实例。',
   wave_port:'波端口，绑定求解域外表面。端口必须位于主坐标平面，各端口共用传播轴。',
+  lumped_port:'集总端口，绑定求解域内部间隙面。积分线定义间隙方向和高度，与波端口互斥。',
+  floquet_port:'Floquet 端口，绑定周期单元孔径面。晶格向量、扫描角和模式数由算法生成 TE/TM 谐波。',
+  periodic_pair:'周期主/从边界，按 pair_name 配对，需主从各一个且两侧网格可平移对应。',
   boundary:'在求解域外表面设置理想或开放边界。',
   impedance:'在求解域外表面设置复表面阻抗，零阻抗请使用 PEC。',
   lumped_rlc:'RLC 阻抗边界，不是集总端口或电压激励。',
   finite_conductivity:'用表面电导率和磁导率描述有限导电边界。',
+  far_field:'远场后处理：方向图、增益或 RCS。需辐射（开放）边界，每个工程至多一个。',
 };
 const rules={
   frequency_hz:{unit:'Hz',exclusiveMinimum:0},
+  sweep_kind:{},sweep_start_hz:{unit:'Hz',exclusiveMinimum:0},sweep_stop_hz:{unit:'Hz',exclusiveMinimum:0},sweep_points:{minimum:2,maximum:201},sweep_values_hz:{},
   num_modes:{minimum:1,maximum:64},epsilon_r:{exclusiveMinimum:0},mu_r:{exclusiveMinimum:0},
   loss_tangent:{minimum:0},conductivity:{unit:'S/m',minimum:0},
   resistance:{unit:'Ω',minimum:0},reactance:{unit:'Ω'},inductance:{unit:'H',minimum:0},capacitance:{unit:'F',minimum:0},
+  impedance_ohm:{unit:'Ω',exclusiveMinimum:0},
+  adaptive_enabled:{},adaptive_max_delta_s:{exclusiveMinimum:0},adaptive_maximum_passes:{minimum:1,maximum:20,type:'int'},adaptive_percent_refinement:{exclusiveMinimum:0,maximum:100},
+  pml_enabled:{},pml_axis:{},pml_thickness_m:{exclusiveMinimum:0},pml_order:{minimum:0},pml_r_ref:{exclusiveMinimum:0,maximum:1},
+  theta_deg:{},phi_deg:{},role:{},pair_name:{},phase_deg:{},
+  far_field:{},kind:{},theta_start_deg:{minimum:-90,maximum:90},theta_stop_deg:{minimum:-90,maximum:90},theta_points:{minimum:2,maximum:721},phi_start_deg:{},phi_stop_deg:{},phi_points:{minimum:2,maximum:721},input_power_w:{exclusiveMinimum:0},einc_v_per_m:{exclusiveMinimum:0},
 };
 export const lineParameter={
   key:'integrationLine',required:false,storage:'instance',unit:'mm',coordinateSystem:'global',supportsExpressions:true,
   description:'单 TEM 模态波端口的极性方向。每个端点接受三个数值或长度表达式，需要不同且整段位于端口面内。null 清除，省略则保留。',
+};
+export const lumpedLineParameter={
+  key:'integrationLine',required:true,storage:'instance',unit:'mm',coordinateSystem:'global',supportsExpressions:true,
+  description:'集总端口的间隙方向和高度。起点终点必须在间隙三角面内并沿间隙方向，两者不能重合。',
 };
 
 export function solverPropertyContract(mode,type){
@@ -30,7 +43,9 @@ export function solverPropertyContract(mode,type){
     if(role==='finite_conductivity'&&field.key==='conductivity'){delete constraint.minimum;constraint.exclusiveMinimum=0;}
     return {key:field.key,type:field.type,required:true,supportsExpressions:false,...constraint,...(field.options?{options:field.options}:{})};
   });
-  return {consumedBySolver:true,role:roles[role],fields,...(role==='wave_port'?{instanceParameters:[lineParameter]}:{})};
+  return {consumedBySolver:true,role:roles[role],fields,
+    ...(role==='wave_port'?{instanceParameters:[lineParameter]}:{}),
+    ...(role==='lumped_port'?{instanceParameters:[lumpedLineParameter]}:{})};
 }
 
 export function hfem3dTemplateIssues(schema){
@@ -38,7 +53,7 @@ export function hfem3dTemplateIssues(schema){
   for(const definition of definitions){
     const type=schema.types.find(row=>row.key===definition.key);
     if(!type){
-      if(['hfem3d.analysis','hfem3d.body','hfem3d.wave_port'].includes(definition.key))
+      if(['hfem3d.analysis','hfem3d.wave_port'].includes(definition.key))
         issues.push({typeKey:definition.key,fieldPath:'typeKey',message:'模板缺少运行 S 参数所需的属性类型。'});
       continue;
     }
@@ -63,8 +78,6 @@ export function validateSolverProperty(mode,instance){
       !(value<rule.minimum||value>rule.maximum||value<=rule.exclusiveMinimum);
     if(!legal)throw bad(instance.name+' 的 '+rule.key+' 不符合当前求解器的类型或取值范围。','value.'+rule.key);
   }
-  if(instance.typeKey==='hfem3d.body'&&contract.consumedBySolver&&instance.value.solve_inside&&instance.value.is_pec)
-    throw bad('理想导体不能同时启用求解体内部。','value.solve_inside');
 }
 
 export function propertyAgentQuery(schema,query){

@@ -10,7 +10,7 @@ $gmshRoot = if ($env:GMSH_ROOT) { $env:GMSH_ROOT } else {
   elseif (Test-Path -LiteralPath 'C:\msys64\ucrt64\include\gmsh.h') { 'C:\msys64\ucrt64' }
   else { $bundled }
 }
-$cmake = "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+$cmake = if ($env:CMAKE_PATH) { $env:CMAKE_PATH } else { "C:\msys64\ucrt64\bin\cmake.exe" }
 $gcc = "C:\msys64\ucrt64\bin\gcc.exe"
 $gxx = "C:\msys64\ucrt64\bin\g++.exe"
 $ninja = "C:\msys64\ucrt64\bin\ninja.exe"

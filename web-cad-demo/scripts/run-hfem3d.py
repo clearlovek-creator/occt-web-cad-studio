@@ -98,15 +98,21 @@ def main():
     spec = json.loads(args.spec.read_text(encoding="utf-8"))
     if hfem3d.__version__ != "0.3.0":
         parser.error("This adapter is verified with hfem3d 0.3.0 (commit a70b990).")
-    frequencies = spec.get("sweep", {}).get("frequencies_hz", [spec["frequency_hz"]])
-    if args.sweep_linear:
-        try:
-            start, stop, points = float(args.sweep_linear[0]), float(args.sweep_linear[1]), int(args.sweep_linear[2])
-            if not (0 < start < stop and math.isfinite(stop) and 2 <= points <= 201):
-                raise ValueError()
-            frequencies = np.linspace(start, stop, points).tolist()
-        except ValueError:
-            parser.error("Sweep requires 0 < START_HZ < STOP_HZ and 2 to 201 points.")
+    adaptive = bool(spec.get("analysis", {}).get("adaptive"))
+    if adaptive:
+        frequencies = spec["analysis"].get("frequencies_hz", [spec["frequency_hz"]])
+        if args.sweep_linear:
+            parser.error("Adaptive runs use the embedded sweep; --sweep-linear is not supported.")
+    else:
+        frequencies = spec.get("sweep", {}).get("frequencies_hz", [spec["frequency_hz"]])
+        if args.sweep_linear:
+            try:
+                start, stop, points = float(args.sweep_linear[0]), float(args.sweep_linear[1]), int(args.sweep_linear[2])
+                if not (0 < start < stop and math.isfinite(stop) and 2 <= points <= 201):
+                    raise ValueError()
+                frequencies = np.linspace(start, stop, points).tolist()
+            except ValueError:
+                parser.error("Sweep requires 0 < START_HZ < STOP_HZ and 2 to 201 points.")
     if (
         not isinstance(frequencies, list) or not 1 <= len(frequencies) <= 201
         or any(not isinstance(f, (int, float)) or isinstance(f, bool) or not math.isfinite(f) or f <= 0 for f in frequencies)
@@ -124,7 +130,7 @@ def main():
         "frequency_hz": frequencies[0],
         "nodes": len(region.points),
         "tetrahedra": len(region.tets),
-        "ports": [port.name for port in region.ports],
+        "ports": [port.name for port in region.ports] + [port.name for port in region.lumped_ports],
     }
     if lines:
         result["wave_port_integration_lines"] = raw_lines
@@ -136,46 +142,120 @@ def main():
             if lines:
                 mode_signs(hfem3d, np, region, frequency, lines)
     if not args.validate_only:
-        if not region.ports:
-            parser.error("Computing S parameters requires at least one wave port. Use --validate-only to inspect a passive region.")
-        rebuild = requires_boundary_rebuild(spec)
-        matrices = []
-        # Same lossless volume-matrix reuse as upstream sweep_sparams_p1_multi.
-        cached = len(frequencies) > 1 and not rebuild and core._material_is_freq_independent(region)
-        if cached:
-            stiffness, mass, _, space = core.assemble_volume_p1(region, frequencies[0])
-        for index, frequency in enumerate(frequencies):
-            if index and rebuild:
-                # JSON ingestion stores the evaluated RLC / surface impedance on the region.
-                region = hfem3d.build_region_from_json(args.spec, frequency_hz=frequency)
-            signs = mode_signs(hfem3d, np, region, frequency, lines)
-            if cached:
-                k0 = 2 * math.pi * frequency / core.C0
-                matrix = np.asarray(core._solve_sparams_p1_multi_preassembled(
-                    region, frequency, space, stiffness, mass, k0))
+        far_only = bool(spec.get("far_field")) and not region.ports and not region.lumped_ports
+        if not region.ports and not region.lumped_ports and not far_only:
+            parser.error("Computing S parameters requires at least one port. Use --validate-only to inspect a passive region.")
+        if not far_only and adaptive:
+            freqs, matrix = hfem3d.solve_from_json(args.spec)
+            matrix = np.asarray(matrix)
+            if matrix.ndim != 3 or matrix.shape[1] != matrix.shape[2] or not matrix.size or not np.isfinite(matrix).all():
+                raise ValueError("The adaptive solver did not produce a finite scattering tensor.")
+            if len(freqs) == 1:
+                matrix = matrix[0]
             else:
-                matrix = np.asarray(hfem3d.solve_sparams_p1_multi(region, frequency))
-            if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1] or not matrix.size or not np.isfinite(matrix).all():
-                raise ValueError("The solver did not produce a finite square S matrix.")
-            if matrices and matrix.shape != matrices[0].shape:
-                raise ValueError("The number of active modal channels changed across the sweep.")
-            if signs is not None:
-                if len(signs) != matrix.shape[0]:
-                    raise ValueError("Integration-line signs do not match the scattering channels.")
-                matrix = signs[:, None] * matrix * signs[None, :]
-            matrices.append(matrix)
-            gc.collect()
-            if args.progress:
-                print("HFEM3D_PROGRESS " + str(index + 1), file=sys.stderr, flush=True)
-        if len(matrices) == 1:
-            matrix = matrices[0]
+                result["frequencies_hz"] = np.asarray(freqs).tolist()
+                result["sweep_method"] = "adaptive"
         else:
-            matrix = np.stack(matrices)
-            result["frequencies_hz"] = frequencies
-            result["sweep_method"] = "discrete"
-        result["s_real"] = matrix.real.tolist()
-        result["s_imag"] = matrix.imag.tolist()
-        result["s_magnitude"] = np.abs(matrix).tolist()
+            matrix = None
+            if not far_only:
+                has_lumped = any(p.get("type") == "lumped" for p in spec.get("ports", []))
+                has_floquet = any(p.get("type") == "floquet" for p in spec.get("ports", []))
+                rebuild = requires_boundary_rebuild(spec)
+                matrices = []
+                # Same lossless volume-matrix reuse as upstream sweep_sparams_p1_multi.
+                cached = not has_lumped and not has_floquet and len(frequencies) > 1 and not rebuild and core._material_is_freq_independent(region)
+                if cached:
+                    stiffness, mass, _, space = core.assemble_volume_p1(region, frequencies[0])
+                for index, frequency in enumerate(frequencies):
+                    if index and rebuild:
+                        # JSON ingestion stores the evaluated RLC / surface impedance on the region.
+                        region = hfem3d.build_region_from_json(args.spec, frequency_hz=frequency)
+                    if has_lumped:
+                        matrix = np.asarray(hfem3d.solve_lumped_p1(region, frequency))
+                    elif has_floquet:
+                        matrix = np.asarray(hfem3d.solve_floquet_p1(region, frequency))
+                    else:
+                        signs = mode_signs(hfem3d, np, region, frequency, lines)
+                        if cached:
+                            k0 = 2 * math.pi * frequency / core.C0
+                            matrix = np.asarray(core._solve_sparams_p1_multi_preassembled(
+                                region, frequency, space, stiffness, mass, k0))
+                        else:
+                            matrix = np.asarray(hfem3d.solve_sparams_p1_multi(region, frequency))
+                        if signs is not None:
+                            if len(signs) != matrix.shape[0]:
+                                raise ValueError("Integration-line signs do not match the scattering channels.")
+                            matrix = signs[:, None] * matrix * signs[None, :]
+                    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1] or not matrix.size or not np.isfinite(matrix).all():
+                        raise ValueError("The solver did not produce a finite square S matrix.")
+                    if matrices and matrix.shape != matrices[0].shape:
+                        raise ValueError("The number of active modal channels changed across the sweep.")
+                    matrices.append(matrix)
+                    gc.collect()
+                    if args.progress:
+                        print("HFEM3D_PROGRESS " + str(index + 1), file=sys.stderr, flush=True)
+                if len(matrices) == 1:
+                    matrix = matrices[0]
+                else:
+                    matrix = np.stack(matrices)
+                    result["frequencies_hz"] = frequencies
+                    result["sweep_method"] = "discrete"
+        if matrix is not None:
+            result["s_real"] = matrix.real.tolist()
+            result["s_imag"] = matrix.imag.tolist()
+            result["s_magnitude"] = np.abs(matrix).tolist()
+
+        # --- Far-field post-processing (radiation problem) ---
+        far = spec.get("far_field")
+        if far:
+            ffar = frequencies[0]
+            if not len(region.radiation_faces):
+                raise ValueError("远场求解需要辐射（开放）边界。")
+            theta_axis = np.linspace(far["theta_start_deg"], far["theta_stop_deg"], int(far["theta_points"]))
+            phi_axis = np.linspace(far["phi_start_deg"], far["phi_stop_deg"], int(far["phi_points"]))
+            # Full 2-D pattern: every (theta, phi) pair is one observation direction.
+            theta, phi = np.meshgrid(theta_axis, phi_axis, indexing="ij")
+            theta = theta.ravel(); phi = phi.ravel()
+            kind = far["kind"]
+            if kind == "rcs":
+                # RCS uses the scattered field of a plane-wave excitation. The
+                # incident direction/polarization come from analysis.incident.
+                incident = spec.get("analysis", {}).get("incident")
+                if not incident:
+                    raise ValueError("RCS 需要在求解设置中配置平面波入射（incident）。")
+                reg = hfem3d.build_region_from_json(args.spec, frequency_hz=ffar)
+                e_scat = hfem3d.solve_incident_p1(reg, ffar, hfem3d.IncidentWave(
+                    np.asarray(incident["direction"], dtype=float),
+                    np.asarray(incident["polarization"], dtype=float),
+                    1.0))
+                data = hfem3d.rcs(reg, e_scat, ffar, theta, phi, einc=float(far.get("einc_v_per_m", 1.0)))
+                result["far_field_kind"] = "rcs"
+                result["far_field_theta_axis_deg"] = theta_axis.tolist()
+                result["far_field_phi_axis_deg"] = phi_axis.tolist()
+                result["far_field_rcs_dbsm"] = data.reshape(len(theta_axis), len(phi_axis)).tolist()
+            else:
+                captured = {}
+                def receiver(space, exc, full):
+                    if "field" not in captured:
+                        captured["field"] = np.asarray(full, dtype=complex).copy()
+                # Re-solve the port-driven problem once to obtain the total field.
+                reg = hfem3d.build_region_from_json(args.spec, frequency_hz=ffar)
+                hfem3d.solve_ports_p1(reg, ffar, radiation_order=1, _field_receiver=receiver)
+                if "field" not in captured:
+                    raise ValueError("未能捕获端口激励场。")
+                e_field = captured["field"]
+                if kind == "gain":
+                    data = hfem3d.far_field_gain(reg, e_field, ffar, theta, phi,
+                                                 pin=float(far.get("input_power_w", 1.0)))
+                    result["far_field_kind"] = "gain"
+                    result["far_field_gain_dbi"] = data.reshape(len(theta_axis), len(phi_axis)).tolist()
+                else:
+                    ff = hfem3d.far_field(reg, e_field, ffar, theta, phi)
+                    result["far_field_kind"] = "far_field"
+                    result["far_field_re"] = ff.real.reshape(len(theta_axis), len(phi_axis)).tolist()
+                    result["far_field_imag"] = ff.imag.reshape(len(theta_axis), len(phi_axis)).tolist()
+                result["far_field_theta_axis_deg"] = theta_axis.tolist()
+                result["far_field_phi_axis_deg"] = phi_axis.tolist()
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
 

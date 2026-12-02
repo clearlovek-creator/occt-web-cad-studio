@@ -61,7 +61,7 @@ import { SolverModeLibrary } from "./solver-mode-library.mjs";
 import { Hfem3dRuns,hfem3dRunSummary } from "./hfem3d-runs.mjs";
 import { packHfem3dInput } from "./hfem3d-export.mjs";
 import { configureHfem3dInput } from "../shared/hfem3d-sweep.mjs";
-import { evaluateHfem3dIntegrationLine, resolveHfem3dLineExpressions } from "./hfem3d-line-expressions.mjs";
+import { evaluateHfem3dIntegrationLine, resolveHfem3dLineExpressions, resolveHfem3dLumpedLines } from "./hfem3d-line-expressions.mjs";
 import {hfem3dTemplateIssues,propertyAgentQuery,validateSolverProperty} from './simulation-property-contract.mjs';
 import {piSourcePaths,piSourceProblem} from './pi-source-runtime.mjs';
 import {MeshStrategyStore} from './mesh-strategy-store.mjs';
@@ -2901,7 +2901,7 @@ const server = createServer(async (request, response) => {
           const info=await serializeDocument(id,async()=>{
             const schema=propertySchemaStore.get(id),mode=schema.mode??null;
             return {ok:true,documentId:id,stateToken:projectStateToken(id,historyFor(id)),mode,available:mode?.solver==='hfem3d'&&hfem3dRuns.available(),
-              capabilities:mode?.solver==='hfem3d'?{mesh:'fixed-tetrahedra',sweeps:['single','linear','log','list'],frequencyUnit:'Hz',maxSweepPoints:201,adaptiveMesh:false,wavePortIntegrationLine:'single-tem'}:null,
+              capabilities:mode?.solver==='hfem3d'?{mesh:'fixed-tetrahedra',sweeps:['single','linear','log','list'],frequencyUnit:'Hz',maxSweepPoints:201,adaptiveMesh:true,lumpedPort:true,wavePortIntegrationLine:'single-tem'}:null,
               templateIssues:mode?.solver==='hfem3d'?hfem3dTemplateIssues(schema).slice(0,30):[]};
           });
           sendJson(response,200,info);return;
@@ -2944,7 +2944,8 @@ const server = createServer(async (request, response) => {
         let configured;
         try{
           const evaluated=await resolveHfem3dLineExpressions(prepared.input.spec.ports,schema,value=>evaluatePropertyVector(id,value));
-          configured={...configureHfem3dInput(prepared.input,input.sweep,evaluated.lines),integrationLineInputs:evaluated.inputs};
+          const lumped=await resolveHfem3dLumpedLines(prepared.input.spec.ports,schema,value=>evaluatePropertyVector(id,value));
+          configured={...configureHfem3dInput(prepared.input,input.sweep,evaluated.lines,lumped.lines),integrationLineInputs:[...evaluated.inputs,...lumped.inputs]};
         }
         catch(error){return {status:422,payload:{ok:false,code:error.code||'HFEM3D_SWEEP_INVALID',error:error.message,fieldPath:error.fieldPath??'sweep'}};}
         if(action==='runs'){

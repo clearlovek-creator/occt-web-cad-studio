@@ -102,6 +102,8 @@ export function AdvancedProjectDataPanel({
   const [materialName, setMaterialName] = useState(copyFromId && initialMaterial ? uniqueName(initialMaterial.name, materials.map((item) => item.name)) : initialMaterial?.name || "MyMaterial");
   const [materialCategory, setMaterialCategory] = useState<MaterialData["category"]>(initialMaterial?.category || "dielectric");
   const [relativePermittivity, setRelativePermittivity] = useState(String(initialMaterial?.relativePermittivity ?? 1));
+  const [relativePermeability, setRelativePermeability] = useState(String(initialMaterial?.relativePermeability ?? 1));
+  const [lossTangent, setLossTangent] = useState(String(initialMaterial?.lossTangent ?? 0));
   const [conductivity, setConductivity] = useState(String(initialMaterial?.conductivity ?? 0));
   const [materialColor, setMaterialColor] = useState(initialMaterial?.color || "#7b91aa");
   const [materialProperties, setMaterialProperties] = useState<MaterialPropertyDraft[]>(() => materialPropertyDrafts(initialMaterial));
@@ -204,6 +206,8 @@ export function AdvancedProjectDataPanel({
           name: materialName.trim(),
           category: materialCategory,
           relativePermittivity: Number(relativePermittivity),
+          relativePermeability: Number(relativePermeability),
+          lossTangent: Number(lossTangent),
           conductivity: Number(conductivity),
           color: materialColor,
         },
@@ -243,6 +247,8 @@ export function AdvancedProjectDataPanel({
     setMaterialName(item.name);
     setMaterialCategory(item.category);
     setRelativePermittivity(String(item.relativePermittivity));
+    setRelativePermeability(String(item.relativePermeability ?? 1));
+    setLossTangent(String(item.lossTangent ?? 0));
     setConductivity(String(item.conductivity));
     setMaterialColor(item.color);
     setMaterialProperties(materialPropertyDrafts(item));
@@ -304,7 +310,7 @@ export function AdvancedProjectDataPanel({
       <p className="panel-copy">材料库是工程级数据；内置材料可直接分配，用户材料可以编辑和删除。</p>
       {!editorOnly && <div className="project-data-list">
         {materials.map((item) => <div className="project-data-row" key={item.name} onDoubleClick={() => !item.builtIn && editMaterial(item)}>
-          <span><strong>{item.name}</strong><small>{item.category} · εr {item.relativePermittivity} · σ {item.conductivity} S/m</small></span>
+          <span><strong>{item.name}</strong><small>{item.category} · εr {item.relativePermittivity} · μr {item.relativePermeability ?? 1} · tanδ {item.lossTangent ?? 0} · σ {item.conductivity} S/m</small></span>
           {!item.builtIn && <button disabled={busy} onClick={() => void deleteMaterial(item.name)}>删除</button>}
         </div>)}
       </div>}
@@ -315,6 +321,10 @@ export function AdvancedProjectDataPanel({
       </div>
       <div className="compact-fields">
         <label><span>相对介电常数 εr</span><input disabled={isReadOnlyBuiltIn} type="number" min="0.000001" step="0.1" value={relativePermittivity} onChange={(event) => setRelativePermittivity(event.target.value)} /></label>
+        <label><span>相对磁导率 μr</span><input disabled={isReadOnlyBuiltIn} type="number" min="0.000001" step="0.1" value={relativePermeability} onChange={(event) => setRelativePermeability(event.target.value)} /></label>
+      </div>
+      <div className="compact-fields">
+        <label><span>损耗角正切 tanδ</span><input disabled={isReadOnlyBuiltIn} type="number" min="0" step="0.0001" value={lossTangent} onChange={(event) => setLossTangent(event.target.value)} /></label>
         <label><span>电导率 σ</span><input disabled={isReadOnlyBuiltIn} type="number" min="0" step="1" value={conductivity} onChange={(event) => setConductivity(event.target.value)} /></label>
       </div>
       <div className="property-editor-list" data-testid="material-custom-properties">

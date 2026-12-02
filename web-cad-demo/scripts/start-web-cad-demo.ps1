@@ -68,7 +68,7 @@ function Invoke-CadNodeCommand([string[]]$Arguments) {
     $process.StartInfo.RedirectStandardError = $true
     $process.StartInfo.StandardOutputEncoding = New-Object Text.UTF8Encoding($false)
     $process.StartInfo.StandardErrorEncoding = New-Object Text.UTF8Encoding($false)
-    foreach ($key in @('NODE_OPTIONS','NODE_PATH','NODE_V8_COVERAGE')) { $process.StartInfo.EnvironmentVariables.Remove($key) }
+    foreach ($key in @('NODE_OPTIONS','NODE_PATH','NODE_V8_COVERAGE')) { $ev = $process.StartInfo.EnvironmentVariables; if ($null -ne $ev) { $ev.Remove($key) } }
     if (-not $process.Start()) { throw 'Node command did not start.' }
     $process.StandardInput.Close()
     $outputTask = $process.StandardOutput.ReadToEndAsync()

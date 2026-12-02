@@ -48,14 +48,24 @@ python scripts/run-hfem3d.py .\spec.json --sweep-linear 4.5e9 5.5e9 11
 
 | 属性 | 绑定 | JSON 映射 |
 | --- | --- | --- |
-| 高频求解设置 | 工程，唯一实例 | `frequency_hz`（Hz）、`default_boundary` |
-| 高频求解域 | 带体网格的 Body，每体一个实例 | `bodies`、`materials`。相对参数无量纲，电导率为 S/m |
+| 高频求解设置 | 工程，唯一实例 | `frequency_hz`（Hz）、`sweep`（扫频）、`default_boundary`、`adaptive`、`incident`（平面波） |
+| （材料） | 从 CAD 材料库读取 | `bodies`、`materials`。εr、σ 取自 CAD 材料；μr=1、损耗角=0；导体→理想导体 |
+| 高频求解域（可选 PML） | 仅需 PML 的 Body | `bodies[].pml`（`axis`、`inner_m`、`thickness_m`、`order`、`r_ref`） |
 | 波端口 | 求解域外表面的一个或多个 CAD 面 | `ports[].name`、`num_modes`、`faces` |
 | 理想 / 开放边界 | 求解域外表面 | PEC、PMC、radiation、symmetry_e |
 | 阻抗 / 集总 RLC / 有限电导率 | 求解域外表面 | 对应 `boundaries[].type`。阻抗为 Ω、电感为 H、电容为 F |
+| 集总端口 | 求解域内部间隙面（一个或多个 CAD 面） | `ports[].type=lumped`、`integration_line_m`、`impedance_ohm`，与波端口互斥 |
+| Floquet 端口 | 周期单元孔径面 | `ports[].type=floquet`、`lattice_a_m`、`lattice_b_m`、`theta_deg`、`phi_deg`、`modes`（由模式数自动生成 TE/TM） |
+| 周期主/从边界 | 两个成对的外表面（`periodic_pair` 实例，`role=master/slave`） | `periodic_pairs[].master_faces/slave_faces`，按 `pair_name` 配对 |
+| 自适应加密 | 高频求解设置中的自适应开关 | `analysis.adaptive`（`max_delta_s`、`maximum_passes`、`percent_refinement`） |
+| 远场求解设置 | 工程，至多一个 | `far_field`（`kind`=far_field/gain/rcs、θ 剖面、φ、输入功率/入射场幅值） |
 
 `$Vertices` 使用米，节点从 0 编号。`$Tetrahedra` 使用 4 节点连接和唯一求解域整数编号。`$Faces` 将有属性的网格三角形交给 JSON 的端口和边界标签。过期结果、未通过验收的结果、无唯一 CAD Body 的体单元和未解析的面关联不导出。波端口必须位于主坐标平面且使用同一传播轴。导出暂支持不超过 24 MiB 的 Web CAD 原生 Gmsh 4.1 ASCII 四面体网格。
 
-这是独立 JSON 输入路径。未把 README 中 AEDT 路径的 Floquet、PML、独立集总激励或任意朝向端口声明为已接入。涡流 A‑φ 和 T‑Ω 尚无已验证接口，未添加占位求解器。
+这是独立 JSON 输入路径。已接入波端口、集总端口、Floquet 端口、周期主/从边界、各类边界、单轴 PML、自适应加密以及远场（方向图/增益/RCS）。材料从 CAD 材料库读取，无需逐个实体建求解域实例。**任意朝向端口**仅在 AEDT 曲边路径支持，JSON 独立路径强制端口位于主坐标平面；**涡流 A‑φ 和 T‑Ω** 尚无已验证接口，未添加占位求解器。
+
+### Floquet 端口与周期边界
+
+Floquet 端口通过「模式数」自动生成 TE/TM 谐波：第 1 个为 (0,0)TE，第 2 个为 (0,0)TM，之后按 |m|+|n| 递增逐阶补 TE/TM。周期主/从边界用 `periodic_pair` 类型表达，`role` 选 `master` 或 `slave`，`pair_name` 相同的两个实例自动配对，`phase_deg` 为固定相位差（Floquet 扫描角场景由 `use_scan_angle` 语义接管，此处固定相位用于非扫描周期）。主、从两侧网格须可平移一一对应，否则求解器拒绝。
 
 接口依据为 [hfem3d a70b990](https://github.com/clearlovek-creator/hfem3d/tree/a70b990017a26ede4f2343d2b38e19a1c3c1b2a3) 的 `build_region_from_json`、`read_ascii_mesh` 和 `json_demo.py`。验证版是 0.3.0，最小 Python 依赖为 NumPy 和 SciPy。

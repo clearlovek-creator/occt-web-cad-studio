@@ -4,7 +4,9 @@ const invalid=(message,fieldPath='integrationLine')=>{throw Object.assign(Error(
 
 export function normalizeHfem3dIntegrationLine(line,typeKey,numModes){
   if(line===null||line===undefined)return undefined;
-  if(typeKey!=="hfem3d.wave_port"||Number(numModes)!==1)
+  if(typeKey!=="hfem3d.wave_port"&&typeKey!=="hfem3d.lumped_port")
+    invalid("积分线只可保存到 WavePort 或集总端口实例。");
+  if(typeKey==="hfem3d.wave_port"&&Number(numModes)!==1)
     invalid("积分线只可保存到单模 WavePort 实例。");
   if(typeof line!=='object'||Array.isArray(line)||Object.keys(line).some(key=>!['start_mm','end_mm'].includes(key)))
     invalid("积分线必须包含起点和终点。");
@@ -50,4 +52,24 @@ export async function resolveHfem3dLineExpressions(ports,schema,evaluate){
     inputs.push({instanceId:instance.instanceId,port,...instance.integrationLine});
   }
   return {lines:resolved,inputs};
+}
+
+/** Lumped (gap) ports need a mandatory integration line that defines the gap
+ * direction/height directly in the spec (metres), unlike the optional wave-port
+ * polarity line. Returns `{lines:[{port,start_m,end_m}], inputs}`. */
+export async function resolveHfem3dLumpedLines(ports,schema,evaluate){
+  const lumpedTypes=new Set(schema.types.filter(type=>type.key==="hfem3d.lumped_port").map(type=>type.typeId));
+  const instances=new Map(schema.instances.filter(item=>item.state==="active"&&lumpedTypes.has(item.typeId)).map(item=>[item.name,item]));
+  const lines=[],inputs=[];
+  for(const solverPort of ports){
+    if(solverPort.type!=="lumped")continue;
+    const instance=instances.get(solverPort.name);
+    if(!instance?.integrationLine)
+      invalid(`${solverPort.name} 集总端口缺少间隙积分线。`,'integrationLine');
+    const line=await evaluateHfem3dIntegrationLine(instance,1,evaluate);
+    const toMeters=p=>p.map(v=>v*0.001);
+    lines.push({port:solverPort.name,start_m:toMeters(line.start_mm),end_m:toMeters(line.end_mm)});
+    inputs.push({instanceId:instance.instanceId,port:solverPort.name,...instance.integrationLine});
+  }
+  return {lines,inputs};
 }

@@ -324,7 +324,7 @@ export class ProjectMeshService {
             return failure(409,'MESH_ARTIFACT_CHANGED','网格文件内容已变化。');
         }finally{await handle.close();}
         if(this.jobs.get(jobId)!==job||job.deleting||job.state!=='complete')return failure(409,'MESH_ARTIFACT_CHANGED','网格任务在转换过程中已变化。');
-        return {status:200,input:buildHfem3dInput(bytes,result.mesh.boundaryMapping,schema)};
+        return {status:200,input:buildHfem3dInput(bytes,result.mesh.boundaryMapping,schema,view)};
       }catch(error){return error.code==='HFEM3D_INPUT_INVALID'?failure(422,error.code,error.message):this.artifactFailure(error);}
     });
   }

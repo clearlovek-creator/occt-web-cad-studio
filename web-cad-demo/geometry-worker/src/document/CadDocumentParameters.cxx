@@ -350,6 +350,8 @@ std::string CadDocument::SetMaterial(const std::string& requestId, const int exp
   record.Name = parameters.GetString("name");
   record.Category = parameters.GetStringOr("category", "dielectric");
   record.RelativePermittivity = parameters.GetNumberOr("relativePermittivity", 1.0);
+  record.RelativePermeability = parameters.GetNumberOr("relativePermeability", 1.0);
+  record.LossTangent = parameters.GetNumberOr("lossTangent", 0.0);
   record.Conductivity = parameters.GetNumberOr("conductivity", 0.0);
   record.Color = parameters.GetStringOr("color", "#7b91aa");
   if (const JsonValue* custom = parameters.Find("customProperties"))

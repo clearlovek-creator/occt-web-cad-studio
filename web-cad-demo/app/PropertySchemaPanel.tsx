@@ -54,19 +54,20 @@ function FieldEditor({ fields, onChange, stateToken, lockedKeys = [] }: { fields
 export function PropertyTypeManagerPanel({ initialTypeId }: { initialTypeId?: string | null }) {
   const { types, instances, stateToken, refresh, error: loadError, mode } = usePropertySchema();
   const [selectedTypeId, setSelectedTypeId] = useState(initialTypeId || "");
-  type TypeDraft = Pick<PropertyType, "key" | "name" | "description" | "targetScope" | "association" | "fields" | "targetMode" | "splitPolicy"> & { recordId: string; baseStateToken?:string };
+  type TypeDraft = Pick<PropertyType, "key" | "name" | "description" | "targetScope" | "association" | "fields" | "targetMode" | "splitPolicy" | "category"> & { recordId: string; baseStateToken?:string };
   const [draft, setDraft] = useState<TypeDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [migration, setMigration] = useState<{key:string;value:PropertyMigration}|null>(null);
   const selectedType = types.find((item) => item.typeId === selectedTypeId);
-  const current: TypeDraft = draft?.recordId === selectedTypeId ? draft : { key: selectedType?.key || "", name: selectedType?.name || "", description: selectedType?.description || "", targetScope: selectedType?.targetScope || "project", association: selectedType?.association || "none",targetMode:selectedType?.targetMode||'single',splitPolicy:selectedType?.splitPolicy||'review', fields: selectedType?.fields || [], recordId: selectedTypeId, baseStateToken:stateToken };
-  const { key: typeKey, name: typeName, description, targetScope, association, fields } = current;
+  const current: TypeDraft = draft?.recordId === selectedTypeId ? draft : { key: selectedType?.key || "", name: selectedType?.name || "", description: selectedType?.description || "", targetScope: selectedType?.targetScope || "project", association: selectedType?.association || "none",targetMode:selectedType?.targetMode||'single',splitPolicy:selectedType?.splitPolicy||'review', category: selectedType?.category || "", fields: selectedType?.fields || [], recordId: selectedTypeId, baseStateToken:stateToken };
+  const { key: typeKey, name: typeName, description, targetScope, association, fields, category = "" } = current;
   const update = (patch: Partial<TypeDraft>) => setDraft((previous) => ({ ...(previous?.recordId === selectedTypeId ? previous : current), ...patch }));
   const setTypeKey = (key: string) => update({ key });
   const setTypeName = (name: string) => update({ name });
   const setDescription = (description: string) => update({ description });
+  const setCategory = (category: string) => update({ category });
   const setTargetScope = (scope: PropertyType["targetScope"]) => {
     update({ targetScope: scope, association: scope === "project" ? "none" : "optional", splitPolicy: scope === "face" || scope === "edge" ? "all-descendants" : "review" });
   };
@@ -84,7 +85,8 @@ export function PropertyTypeManagerPanel({ initialTypeId }: { initialTypeId?: st
     if(!current.baseStateToken || missing)throw new Error("类型尚未载入或已被删除，请重新载入。");
     if(needsMigration && migration?.key!==migrationKey)throw new Error("请先预览字段迁移，再保存类型。");
     const normalized=normalizePropertyFields(fields,instanceCount?selectedType?.fields.map(field=>field.key):[]);
-    const result = selectedTypeId ? await run("property.type.update", { typeId: selectedTypeId }, { name: typeName, description, fields:normalized },current.baseStateToken) : await run("property.type.create", {}, { key: typeKey, name: typeName, description, targetScope, association,fields:normalized,...(current.targetMode==='multiple'&&targetScope!=='project'&&association!=='none'?{targetMode:'multiple',splitPolicy:['face','edge'].includes(targetScope)?current.splitPolicy:'review'}:{}) },current.baseStateToken);
+    const categoryValue = category.trim() ? { category: category.trim() } : { category: null };
+    const result = selectedTypeId ? await run("property.type.update", { typeId: selectedTypeId }, { name: typeName, description, fields:normalized, ...categoryValue },current.baseStateToken) : await run("property.type.create", {}, { key: typeKey, name: typeName, description, targetScope, association,fields:normalized,...(category.trim()?{category:category.trim()}:{}),...(current.targetMode==='multiple'&&targetScope!=='project'&&association!=='none'?{targetMode:'multiple',splitPolicy:['face','edge'].includes(targetScope)?current.splitPolicy:'review'}:{}) },current.baseStateToken);
     if (result.type) setSelectedTypeId(result.type.typeId); await refresh();setDraft(null);setMigration(null);setMessage("属性类型已保存，工程树已同步。");
   } catch (reason) { setError(reason instanceof Error ? reason.message : "属性类型保存失败"); } finally { setBusy(false); } };
   const exportTypes = async () => { setBusy(true); setError(null); try { const result = await run("property.package.export"); const url = URL.createObjectURL(new Blob([JSON.stringify(result.package, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = "cad-property-types.json"; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); } catch (reason) { setError(String(reason)); } finally { setBusy(false); } };
@@ -108,6 +110,7 @@ export function PropertyTypeManagerPanel({ initialTypeId }: { initialTypeId?: st
       <fieldset className="schema-edit-fields" disabled={!stateToken || busy} aria-label="类型编辑字段">
       <div className="compact-fields"><label><span>唯一 Key</span><input aria-label="属性类型 Key" required disabled={Boolean(selectedTypeId) || busy} value={typeKey} onChange={(event) => setTypeKey(event.target.value)} /></label><label><span>名称</span><input aria-label="属性类型名称" required value={typeName} onChange={(event) => setTypeName(event.target.value)} /></label></div>
       <label className="single-field"><span>说明</span><input aria-label="属性类型说明" value={description} onChange={(event) => setDescription(event.target.value)} /></label>
+      <label className="single-field"><span>分类分组</span><input aria-label="属性类型分类" value={category} onChange={(event) => setCategory(event.target.value)} placeholder="留空归入「其他」，如：激励源 / 边界条件 / 求解设置" /></label>
       <div className="compact-fields"><label><span>关联范围</span><select aria-label="属性关联范围" disabled={Boolean(selectedType)} value={targetScope} onChange={event => setTargetScope(event.target.value as PropertyType["targetScope"])}><option value="project">工程（无几何关联）</option><option value="body">体 Body</option><option value="face">面 Face</option><option value="edge">边 Edge</option></select></label><label><span>关联要求</span><select aria-label="属性关联方式" disabled={Boolean(selectedType) || targetScope === "project"} value={association} onChange={(event) => setAssociation(event.target.value as PropertyType["association"])}><option value="none">不关联</option><option value="optional">可选关联</option><option value="required">必须关联</option></select></label></div>
       {targetScope!=='project'&&association!=='none'&&<><label className="single-field"><span>关联数量</span><select aria-label="属性关联数量" disabled={Boolean(selectedType)} value={current.targetMode||'single'} onChange={event=>update({targetMode:event.target.value as PropertyType['targetMode']})}><option value="single">单个几何对象（兼容原行为）</option><option value="multiple">关联集合（一个实例关联多个对象）</option></select></label>{current.targetMode==='multiple'&&<><label className="single-field"><span>分裂继承</span><select aria-label="属性分裂继承策略" disabled={Boolean(selectedType)||targetScope==='body'} value={targetScope==='body'?'review':current.splitPolicy||'review'} onChange={event=>update({splitPolicy:event.target.value as PropertyType['splitPolicy']})}><option value="review">人工复核</option>{targetScope!=='body'&&<option value="all-descendants">跟随全部已验证后代</option>}</select></label><p className="panel-copy">仅沿真实拓扑血缘继承；身份缺失、删除或不确定对应仍需复核。类型创建后关联数量与策略固定；集合工程/类型文件使用版本 2。</p></>}</>}
       <FieldEditor fields={fields} onChange={setFields} stateToken={stateToken} lockedKeys={instanceCount?selectedType?.fields.map(field=>field.key):[]} />

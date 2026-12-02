@@ -29,13 +29,32 @@ export function hfem3dFrequencies(config, singleFrequency) {
   return list;
 }
 
-export function configureHfem3dInput(input,config,integrationLines) {
-  const frequencies=hfem3dFrequencies(config,input.spec.frequency_hz);
+export function configureHfem3dInput(input,config,integrationLines,lumpedLines) {
+  // Fall back to the sweep captured from the "高频求解设置" instance when the
+  // request did not supply an explicit sweep override.
+  let effectiveConfig=config;
+  let singleFrequency=input.spec.frequency_hz;
+  if(effectiveConfig===undefined&&input.spec.sweep){
+    const s=input.spec.sweep;
+    if(s.kind==="single")effectiveConfig=undefined;
+    else if(s.kind==="list")effectiveConfig={kind:"list",valuesHz:s.valuesHz};
+    else effectiveConfig={kind:s.kind,startHz:s.startHz,stopHz:s.stopHz,points:s.points};
+  }
+  const frequencies=hfem3dFrequencies(effectiveConfig,singleFrequency);
   const lines=hfem3dIntegrationLines(integrationLines,input.spec.ports??[]);
-  if(lines.length)input={...input,spec:{...input.spec,wave_port_integration_lines:lines}};
+  let spec={...input.spec};
+  if(!spec.frequency_hz)spec={...spec,frequency_hz:frequencies[0]};
+  if(lines.length)spec={...spec,wave_port_integration_lines:lines};
+  if(lumpedLines?.length)spec={...spec,ports:spec.ports.map(port=>{
+    const line=lumpedLines.find(l=>l.port===port.name&&port.type==="lumped");
+    return line?{...port,integration_line_m:[line.start_m,line.end_m]}:port;
+  })};
+  const adaptive=Boolean(spec.analysis?.adaptive);
+  if(adaptive)spec={...spec,analysis:{...spec.analysis,frequencies_hz:frequencies}};
+  input={...input,spec};
   if(frequencies.length===1)return {input,frequencies,settings:{kind:"single"},integrationLines:lines};
-  const settings=config.kind==="list"?{kind:"list",valuesHz:frequencies}:{kind:config.kind,startHz:config.startHz,stopHz:config.stopHz,points:config.points};
-  return {input:{...input,spec:{...input.spec,sweep:{frequencies_hz:frequencies}}},frequencies,settings,integrationLines:lines};
+  const settings=effectiveConfig?.kind==="list"?{kind:"list",valuesHz:frequencies}:(effectiveConfig?.kind?{kind:effectiveConfig.kind,startHz:effectiveConfig.startHz,stopHz:effectiveConfig.stopHz,points:effectiveConfig.points}:{kind:"list",valuesHz:frequencies});
+  return {input:{...input,spec:adaptive?spec:{...spec,sweep:{frequencies_hz:frequencies}}},frequencies,settings,integrationLines:lines};
 }
 
 function hfem3dIntegrationLines(lines,ports){

@@ -38,6 +38,8 @@ export type MaterialData = {
   name: string;
   category: "vacuum" | "dielectric" | "conductor";
   relativePermittivity: number;
+  relativePermeability: number;
+  lossTangent: number;
   conductivity: number;
   color: string;
   builtIn: boolean;

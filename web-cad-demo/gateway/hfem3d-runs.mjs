@@ -28,6 +28,12 @@ function checkedResult(bytes,frequencies){
   const echoed=multi?result.frequencies_hz:[result.frequency_hz];
   if(!Array.isArray(echoed)||echoed.length!==frequencies.length||echoed.some((value,i)=>value!==frequencies[i])||result.solver!=="hfem3d"||result.solver_version!=="0.3.0")
     throw Error("求解器返回的频点或版本与当前任务不一致。");
+  // Far-field-only runs (RCS without ports) have no S matrix; validate the far field instead.
+  if(result.far_field_kind){
+    const theta=result.far_field_theta_axis_deg,phi=result.far_field_phi_axis_deg;
+    if(!Array.isArray(theta)||theta.length<1||!theta.every(Number.isFinite)||!Array.isArray(phi)||phi.length<1||!phi.every(Number.isFinite))throw Error("求解器未返回有效的远场角度。");
+    return {...result,frequencies_hz:frequencies,channelCount:0};
+  }
   const matrices=key=>multi?result[key]:[result[key]];
   const real=matrices("s_real"),imag=matrices("s_imag"),magnitude=matrices("s_magnitude");
   const n=real?.[0]?.length;
@@ -77,9 +83,9 @@ export class Hfem3dRuns {
     return hfem3dRunSummary(matches(job)?job:this.receipts(id).find(matches));
   }
   check({input,frequencies}){
-    if(!input.spec.ports?.length)return {status:422,payload:{ok:false,code:"HFEM3D_PORT_REQUIRED",error:"计算 S 参数前请至少配置一个波端口。"}};
-    const channels=input.spec.ports.reduce((sum,port)=>sum+port.num_modes,0);
-    if(channels*channels*frequencies.length>220000)return {status:422,payload:{ok:false,code:"HFEM3D_RESULT_LIMIT",error:"扫频点数与端口模态数的组合超出结果容量，请减少点数或模式数。"}};
+    if(!input.spec.ports?.length)return {status:422,payload:{ok:false,code:"HFEM3D_PORT_REQUIRED",error:"计算 S 参数前请至少配置一个端口。"}};
+    const channels=input.spec.ports.reduce((sum,port)=>sum+(port.type==="lumped"?1:(port.type==="floquet"?port.modes.length:(port.num_modes||1))),0);
+    if(!Number.isFinite(channels)||channels<1||channels*channels*frequencies.length>220000)return {status:422,payload:{ok:false,code:"HFEM3D_RESULT_LIMIT",error:"扫频点数与端口模态数的组合超出结果容量，请减少点数或模式数。"}};
     return null;
   }
   start(documentId,jobId,baseStateToken,configured,{requestId,requestHash}={}){

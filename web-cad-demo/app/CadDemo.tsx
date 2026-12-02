@@ -402,7 +402,9 @@ export default function CadDemo() {
   const [treeFeatureRepair,setTreeFeatureRepair]=useState<FeatureRepairProposal|null>(null);
   const [treeRepairEpoch,setTreeRepairEpoch]=useState(0);
   const [projectDockWidth, setProjectDockWidth] = useState(302);
+  const [rightDockWidth, setRightDockWidth] = useState(340);
   const dockResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const rightDockResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [projectDataMode, setProjectDataMode] = useState<ProjectDataMode>("variables");
   const [projectDataItemId, setProjectDataItemId] = useState<string | null>(null);
   const [projectDataCopyId, setProjectDataCopyId] = useState<string | null>(null);
@@ -523,17 +525,36 @@ export default function CadDemo() {
   }, []);
 
   useEffect(() => {
+    const value = window.localStorage.getItem("occt.rightDockWidth");
+    if (value === null) return;
+    const stored = Number(value);
+    if (!Number.isFinite(stored)) return;
+    const frame = window.requestAnimationFrame(() => setRightDockWidth(Math.min(720, Math.max(240, stored))));
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
+
+  useEffect(() => {
     window.localStorage.setItem("occt.projectDockWidth", String(projectDockWidth));
   }, [projectDockWidth]);
 
   useEffect(() => {
+    window.localStorage.setItem("occt.rightDockWidth", String(rightDockWidth));
+  }, [rightDockWidth]);
+
+  useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {
       const resize = dockResizeRef.current;
-      if (!resize) return;
-      setProjectDockWidth(Math.min(420, Math.max(220, resize.startWidth + event.clientX - resize.startX)));
+      if (resize) {
+        setProjectDockWidth(Math.min(420, Math.max(220, resize.startWidth + event.clientX - resize.startX)));
+      }
+      const rightResize = rightDockResizeRef.current;
+      if (rightResize) {
+        setRightDockWidth(Math.min(720, Math.max(240, rightResize.startWidth - (event.clientX - rightResize.startX))));
+      }
     };
     const stopResize = () => {
       dockResizeRef.current = null;
+      rightDockResizeRef.current = null;
       document.body.style.removeProperty("cursor");
       document.body.style.removeProperty("user-select");
     };
@@ -550,6 +571,14 @@ export default function CadDemo() {
   const startDockResize = (event: React.PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     dockResizeRef.current = { startX: event.clientX, startWidth: projectDockWidth };
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const startRightDockResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    rightDockResizeRef.current = { startX: event.clientX, startWidth: rightDockWidth };
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -3235,7 +3264,7 @@ export default function CadDemo() {
       }} />
       <input ref={menuStepInputRef} type="file" accept=".step,.stp,application/step" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importStepFromMenu(file); }} />
 
-      <section className={"workbench" + (agentOpen ? " with-agent" : "")} data-left-dock={panelVisibility.tree} data-right-dock={agentOpen || panelVisibility.commands} style={{ "--project-dock-width": projectDockWidth + "px" } as React.CSSProperties}>
+      <section className={"workbench" + (agentOpen ? " with-agent" : "")} data-left-dock={panelVisibility.tree} data-right-dock={agentOpen || panelVisibility.commands} style={{ "--project-dock-width": projectDockWidth + "px", "--studio-right": rightDockWidth + "px" } as React.CSSProperties}>
         <aside className="project-dock split-tree-dock" aria-label="工程树" hidden={!panelVisibility.tree}>
           <div className="studio-tree-dock" hidden={!panelVisibility.tree}>
             <ProjectTree projectName={projectName} variables={model?.variables || []} materials={model?.materials || []} coordinates={model?.coordinateSystems || []} types={propertySchema.types} instances={propertySchema.instances} stateToken={propertySchema.stateToken} simulationMode={propertySchema.mode} features={model?.features || []} bodies={model?.bodyMetadata || []} busy={busy} error={propertySchema.error}
@@ -3403,6 +3432,26 @@ export default function CadDemo() {
             </div>
           </section>
         </section>
+        <div
+          className="dock-resizer dock-resizer-right"
+          hidden={!agentOpen && !panelVisibility.commands}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize command dock width"
+          aria-valuemin={240}
+          aria-valuemax={720}
+          aria-valuenow={Math.round(rightDockWidth)}
+          tabIndex={0}
+          title="Drag to resize; double-click to reset"
+          onPointerDown={startRightDockResize}
+          onDoubleClick={() => setRightDockWidth(340)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") { event.preventDefault(); setRightDockWidth((current) => Math.min(720, current + 16)); }
+            if (event.key === "ArrowRight") { event.preventDefault(); setRightDockWidth((current) => Math.max(240, current - 16)); }
+            if (event.key === "Home") { event.preventDefault(); setRightDockWidth(240); }
+            if (event.key === "End") { event.preventDefault(); setRightDockWidth(720); }
+          }}
+        />
         <aside className="studio-right-dock" aria-label="右侧工作区" hidden={!agentOpen && !panelVisibility.commands}>
           <CommandDock version={commandTabVersion} details={details} help={activeOperation ? OPERATION_META[activeOperation].subtitle : "从 Ribbon 选择命令。按 Alt+M 在拖拽和参数建模之间切换。"} hidden={!panelVisibility.commands || agentOpen} onClose={() => changePanel("commands", false)}>
             {operationDocked ? operationEditor : activeOperation ? <p className="studio-empty">正在使用 {OPERATION_META[activeOperation].title}。</p> : <div className="studio-command-empty">

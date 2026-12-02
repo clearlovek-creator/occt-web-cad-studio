@@ -102,6 +102,8 @@ struct MaterialRecord
   std::string Name;
   std::string Category = "dielectric";
   double RelativePermittivity = 1.0;
+  double RelativePermeability = 1.0;
+  double LossTangent = 0.0;
   double Conductivity = 0.0;
   std::string Color = "#7b91aa";
   bool BuiltIn = false;

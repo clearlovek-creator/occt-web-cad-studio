@@ -42,17 +42,19 @@
 
 .cad-shell .workbench, .cad-shell .workbench.with-agent {
   --studio-left-track: min(var(--project-dock-width, 302px), 27vw);
-  --studio-right-track: min(var(--studio-right), 30vw);
-  --studio-resizer: 6px;
-  grid-template-columns: var(--studio-left-track) var(--studio-resizer) minmax(0, 1fr) var(--studio-right-track);
+  --studio-right-track: min(var(--studio-right, 340px), 42vw);
+  --studio-left-resizer: 6px;
+  --studio-right-resizer: 6px;
+  grid-template-columns: var(--studio-left-track) var(--studio-left-resizer) minmax(0, 1fr) var(--studio-right-resizer) var(--studio-right-track);
   grid-template-rows: minmax(0, 1fr);
   padding: 5px;
 }
 .cad-shell .workbench.with-agent { --studio-right: 360px; }
-.cad-shell .workbench[data-left-dock="false"] { --studio-left-track: 0px; --studio-resizer: 0px; }
-.cad-shell .workbench[data-right-dock="false"] { --studio-right-track: 0px; }
+.cad-shell .workbench[data-left-dock="false"] { --studio-left-track: 0px; --studio-left-resizer: 0px; }
+.cad-shell .workbench[data-right-dock="false"] { --studio-right-track: 0px; --studio-right-resizer: 0px; }
 .cad-shell .split-tree-dock { grid-column: 1; border: 0; background: transparent; gap: 5px; }
 .cad-shell .dock-resizer { grid-column: 2; }
+.cad-shell .dock-resizer-right { grid-column: 4; }
 .cad-shell .center-stage, .cad-shell .with-agent .center-stage {
   --studio-viewport-min: 80px;
   grid-column: 3;
@@ -64,7 +66,7 @@
 }
 .cad-shell .center-stage.messages-hidden { grid-template-rows: auto minmax(var(--studio-viewport-min), 1fr) minmax(0, auto); }
 .cad-shell .center-stage.messages-expanded { grid-template-rows: auto minmax(var(--studio-viewport-min), 1fr) minmax(0, auto) min(var(--output-dock-height, 162px), 36vh); }
-.studio-right-dock { grid-column: 4; grid-row: 1; min-width: 0; min-height: 0; padding-left: 5px; }
+.studio-right-dock { grid-column: 5; grid-row: 1; min-width: 0; min-height: 0; padding-left: 5px; }
 .studio-pane { min-width: 0; min-height: 0; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-surface); }
 .studio-pane-header { display: flex; flex-shrink: 0; align-items: center; gap: 3px; height: 27px; padding: 0 7px 0 10px; color: #fff; background: linear-gradient(#5d748d, var(--studio-header)); font-size: 12px; }
 .studio-pane-header strong { margin-right: auto; font-weight: 600; }
