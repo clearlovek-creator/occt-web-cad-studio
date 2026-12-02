@@ -8,7 +8,7 @@ const type = (key, name, targetScope, fields, description = "", category = "") =
 });
 export const BUILTIN_SOLVER_MODES = Object.freeze([
   { id: "general", name: "通用模式", version: 1, solver: null, builtin: true, types: [] },
-  { id: "hfem3d", name: "高频电磁 · hfem3d", version: 1, solver: "hfem3d", builtin: true, types: [
+  { id: "hfem3d", name: "高频电磁 · hfem3d", version: 2, solver: "hfem3d", builtin: true, types: [
     type("analysis", "高频求解设置", "project", [
       field("frequency_hz", "频率 (Hz)", "double"),
       field("default_boundary", "未指定的外边界", "enum", "pec", ["pec", "pmc", "radiation"]),
