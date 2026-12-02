@@ -1,12 +1,28 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { CoordinateSystemData, MaterialData, ScalarVariableData } from "../ProjectDataPanel";
 import type { ProjectDataMode } from "../AdvancedProjectDataPanel";
 import type { FeatureData } from "../model/feature-graph";
 import { instanceTargets, schemaCommand, type PropertyInstance, type PropertyTarget, type PropertyType } from "../model/property-schema";
 import { ContextActions, type TreeAction } from "./ContextActions";
 import { StudioIcon, type StudioIconName } from "./StudioIcon";
+
+const treeLabels = "button:is(.managed-tree-label, .body-tree-label, .feature-tree-label, .boolean-input-header):not(:disabled)";
+
+function navigateTree(event: KeyboardEvent<HTMLUListElement>) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+      !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) ||
+      !(event.target instanceof HTMLButtonElement) || !event.target.matches(treeLabels)) return;
+  const labels = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(treeLabels))
+    .filter(label => label.getClientRects().length);
+  const index = labels.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const target = event.key === "Home" ? 0 : event.key === "End" ? labels.length - 1 :
+    index + (event.key === "ArrowDown" ? 1 : -1);
+  labels[target]?.focus();
+}
 
 function Branch({ label, actions, children, icon, onEdit, searching = false, hidden = false, initiallyExpanded = true }: { label: string; actions: TreeAction[]; children: ReactNode; icon: StudioIconName; onEdit?: () => void; searching?: boolean; hidden?: boolean; initiallyExpanded?: boolean }) {
   const [expansion, setExpanded] = useState<boolean | null>(null);
@@ -82,7 +98,7 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
   return <section className="project-tree-pane studio-pane" data-testid="project-tree" aria-label="工程管理">
     <div className="studio-pane-header"><strong>工程管理</strong><button type="button" title={expanded ? "折叠工程树" : "展开工程树"} aria-label={expanded ? "折叠工程树" : "展开工程树"} onClick={() => { onQuery(""); setExpanded(!expanded); }}><StudioIcon name="collapse" /></button><button type="button" title="隐藏工程管理" aria-label="隐藏工程管理" onClick={onHide}><StudioIcon name="close" /></button></div>
     <label className="studio-tree-search"><StudioIcon name="search" size={14} /><input type="search" aria-label="查找几何体" placeholder="搜索名称或 ID" value={query} onChange={event => onQuery(event.target.value)} /></label>
-    <div className="studio-tree-scroll"><ul className="managed-tree" role="tree" aria-label="工程结构"><li role="treeitem" aria-selected={false} aria-expanded={open}>
+    <div className="studio-tree-scroll"><ul className="managed-tree" role="tree" aria-label="工程结构" onKeyDown={navigateTree}><li role="treeitem" aria-selected={false} aria-expanded={open}>
       <ContextActions label="工程管理" actions={[{ label: "新增变量", run: () => onEditData("variables") }, { label: "新增材料", run: () => onEditData("materials") }, { label: "新增坐标系", run: () => onEditData("coordinates") }, simulationMode?{label:"配置模式模板",run:onOpenSimulation}:{ label: "新增属性类型", run: () => onEditType(null) }, { label: open ? "折叠工程" : "展开工程", run: () => { onQuery(""); setExpanded(!open); } }]}><button className="managed-tree-label" onClick={() => { onQuery(""); setExpanded(!open); }}><span className="tree-toggle">{open ? "▾" : "▸"}</span><StudioIcon name="box" size={14} /><strong title={projectName}>{projectName || "未命名工程"}</strong></button></ContextActions>
       {open && <ul role="group" className="managed-tree-branch studio-project-branches">
         <Branch label="变量" icon="function" searching={Boolean(search)} actions={[{ label: "新增变量", disabled: busy, run: () => onEditData("variables") }]}>{variables.length ? variables.map((item) => record("variables", item.name, item.name, item.expression)) : null}</Branch>

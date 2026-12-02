@@ -1,6 +1,7 @@
 "use client";
-import {useEffect,useId,useRef,useState} from "react";
+import {useId,useRef,useState} from "react";
 import {CONSTRUCTION_AXES,CONSTRUCTION_PLANES,type ConstructionCoordinate,type ConstructionFrame,type ConstructionPlane} from "../modeling/construction-frame";
+import {useWorkbenchPopover} from "./WorkbenchPopover";
 
 const STEPS = [.1,.5,1,5,10,20,50];
 export function ConstructionControls({coordinates,selectedId,plane,frame,error,gridStep,snapStep,geometrySnap,disabled,onCoordinate,onPlane,onGridStep,onSnapStep,onGeometrySnap,onAlign}:{
@@ -8,32 +9,12 @@ export function ConstructionControls({coordinates,selectedId,plane,frame,error,g
   onCoordinate:(id:string)=>void;onPlane:(plane:ConstructionPlane)=>void;onGridStep:(step:number)=>void;onSnapStep:(step:number|null)=>void;onGeometrySnap:(enabled:boolean)=>void;onAlign:()=>void;
 }) {
   const [open,setOpen]=useState(false);
-  const popoverRef=useRef<HTMLDivElement>(null);
   const triggerRef=useRef<HTMLButtonElement>(null);
   const popupId=useId();
   const coordinateName=coordinates.find(item=>item.id===selectedId)?.name ?? selectedId;
+  const { popupProps, onEscape } = useWorkbenchPopover(open, triggerRef, () => setOpen(false));
 
-  useEffect(()=>{
-    if(!open)return;
-    const dismiss=(event:PointerEvent)=>{
-      if(!popoverRef.current?.contains(event.target as Node))setOpen(false);
-    };
-    const escape=(event:KeyboardEvent)=>{
-      if(event.key!=="Escape"||event.defaultPrevented||event.isComposing||(event.target instanceof Element&&event.target.closest("dialog[open]")))return;
-      event.preventDefault();
-      if(event.repeat)return;
-      setOpen(false);
-      triggerRef.current?.focus({preventScroll:true});
-    };
-    document.addEventListener("pointerdown",dismiss);
-    document.addEventListener("keydown",escape,true);
-    return ()=>{
-      document.removeEventListener("pointerdown",dismiss);
-      document.removeEventListener("keydown",escape,true);
-    };
-  },[open]);
-
-  return <div className="construction-popover" ref={popoverRef} onBlur={event=>{
+  return <div className="construction-popover" onKeyDown={onEscape} onBlur={event=>{
     if(event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))setOpen(false);
   }}>
     <button type="button" ref={triggerRef} className="construction-trigger" aria-label="构造设置" aria-expanded={open} aria-controls={open?popupId:undefined} title={error ?? `${coordinateName} · ${plane}`} onClick={()=>setOpen(value=>!value)}>
@@ -41,7 +22,7 @@ export function ConstructionControls({coordinates,selectedId,plane,frame,error,g
       {error&&<strong className="construction-frame-warning" aria-hidden="true">!</strong>}
       <i aria-hidden="true" />
     </button>
-    {open&&<div id={popupId} className="construction-controls" role="group" aria-label="构造平面设置">
+    {open&&<div {...popupProps} id={popupId} className="workbench-popover construction-controls" role="group" aria-label="构造平面设置">
     <label><span>构造坐标系</span><select aria-label="构造坐标系" value={selectedId} disabled={disabled} onChange={event=>onCoordinate(event.target.value)} title="切换会取消当前绘制；参数窗口关闭后可切换。">
       {!coordinates.some(item=>item.id===selectedId)&&<option value={selectedId}>已删除 · {selectedId}</option>}
       {coordinates.map(item=><option key={item.id} value={item.id}>{item.name}{item.kind==="face"?" · "+(item.associationMode==="associative"?item.referenceState==="resolved"?"面关联":"引用失效":"面坐标快照"):""}</option>)}

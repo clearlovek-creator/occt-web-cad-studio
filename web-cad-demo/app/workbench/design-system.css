@@ -34,7 +34,7 @@
   --studio-motion-fast: 120ms;
 }
 
-.cad-shell, .tree-context-menu {
+.cad-shell {
   --cad-bg: var(--studio-canvas);
   --cad-chrome: var(--studio-paper);
   --cad-surface: var(--studio-paper);
@@ -125,10 +125,29 @@
 .cad-shell .viewport-selection-tools > button, .cad-shell .view-tools > button, .cad-shell .studio-panel-popover > button { border-radius: var(--studio-radius-control); }
 .cad-shell .viewport-selection-tools > button[aria-pressed="true"] { border-color: #729aa9; background: var(--cad-surface-3); color: var(--cad-accent); font-weight: 600; }
 .cad-shell .viewport-panel { border-radius: 0 0 var(--studio-radius-pane) var(--studio-radius-pane); background: var(--studio-viewport); }
-.cad-shell :is(.construction-controls, .studio-panel-menu, .viewport-context-menu), .tree-context-menu { background: var(--studio-white); border-radius: var(--studio-radius-pane); box-shadow: var(--studio-shadow-float); }
-.cad-shell .selection-readout { padding: 6px 8px; border: 1px solid var(--studio-control-rule); border-left: 2px solid var(--studio-blue); border-radius: var(--studio-radius-control); background: var(--studio-paper); color: var(--studio-label); font-variant-numeric: tabular-nums; }
+.workbench-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-width: var(--popover-width, calc(100vw - 8px));
+  max-height: var(--popover-height, calc(100dvh - 8px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--cad-border);
+  border-radius: var(--studio-radius-pane);
+  background: var(--studio-white);
+  color: var(--cad-text);
+  box-shadow: var(--studio-shadow-float);
+}
+.workbench-popover:popover-open { display: grid; }
+.workbench-context-menu { width: max-content; min-width: min(11rem, var(--popover-width, 100vw)); max-width: min(21rem, var(--popover-width, 100vw)); padding: 4px; }
+.workbench-context-menu button { min-width: 0; min-height: 32px; padding: 6px 10px; border: 0; border-radius: var(--studio-radius-control); background: transparent; color: inherit; text-align: start; cursor: pointer; overflow-wrap: anywhere; }
+.workbench-context-menu button:is(:hover, :focus-visible):not(:disabled) { background: var(--cad-surface-3); }
+.workbench-context-menu button.danger { color: var(--cad-danger); }
+.workbench-context-menu button small { display: block; margin-top: 2px; font-size: 11px; }
+.cad-shell .selection-readout { padding: 6px 8px; border: 1px solid var(--studio-control-rule); border-radius: var(--studio-radius-control); background: var(--studio-paper); color: var(--studio-label); font-variant-numeric: tabular-nums; }
 .cad-shell .selection-readout strong { color: var(--studio-ink); }
-.cad-shell .selection-readout[data-picked="true"] { border-left-color: var(--studio-pick); }
+.cad-shell .selection-readout[data-picked="true"] { border-color: var(--studio-pick); }
 .cad-shell .selection-readout[data-picked="true"] > span { color: var(--studio-pick); background: var(--studio-pick-bg); padding-inline: 3px; margin-inline: -3px; }
 .cad-shell .studio-view-cube { color: var(--studio-label); background: var(--studio-paper); border-color: var(--studio-control-rule); border-radius: var(--studio-radius-pane); }
 .cad-shell .studio-view-cube button { border-color: var(--studio-rule); }
@@ -153,7 +172,7 @@
 .cad-shell .docked-operation .operation-window-header { background: var(--studio-paper); }
 .cad-shell .operation-window-header strong, .cad-shell .section-heading h2 { font-size: 14px; line-height: 1.4; }
 .cad-shell .operation-window-controls button { display: grid; place-items: center; padding: 0; border-radius: var(--studio-radius-control); }
-.cad-shell .viewport-panel > .operation-window {
+.cad-shell .viewport-operation-area > .operation-window {
   --operation-inset: 12px;
   --operation-width: 420px;
   inset: var(--operation-inset) var(--operation-inset) auto auto;
@@ -161,9 +180,9 @@
   max-height: calc(100% - 2 * var(--operation-inset));
   grid-template-columns: minmax(0, 1fr);
 }
-.cad-shell .viewport-panel > .wide-operation { --operation-width: 560px; }
-.cad-shell .viewport-panel > .operation-window:has(.feature-input-inspector) { --operation-width: 800px; }
-.cad-shell .viewport-panel > .operation-window[data-side="left"] { right: auto; left: var(--operation-inset); }
+.cad-shell .viewport-operation-area > .wide-operation { --operation-width: 560px; }
+.cad-shell .viewport-operation-area > .operation-window:has(.feature-input-inspector) { --operation-width: 800px; }
+.cad-shell .viewport-operation-area > .operation-window[data-side="left"] { right: auto; left: var(--operation-inset); }
 .cad-shell .operation-window-header { gap: 8px; }
 .operation-window-caption { min-width: 0; }
 .operation-window-caption strong { overflow-wrap: anywhere; }
@@ -199,7 +218,7 @@
 .cad-shell .pi-agent-composer textarea { border-color: var(--cad-border-strong); border-radius: var(--studio-radius-pane); font-size: 13px; }
 .cad-shell .pi-agent-composer-footer button[type="submit"]:enabled { background: var(--studio-blue); border-color: var(--studio-blue); }
 
-.cad-shell .workbench-confirmation { padding: 18px; }
+.cad-shell .workbench-confirmation { position: fixed; inset: 0; margin: auto; padding: 18px; }
 .cad-shell .workbench-confirmation p { color: var(--studio-label); line-height: 1.6; }
 .cad-shell .structured-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100dvh - 24px); padding: 0; overflow: hidden; }
 .structured-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
@@ -252,8 +271,7 @@
 .command-search-footer { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 4px; padding: 9px 12px; border-top: 1px solid var(--cad-border-soft); background: var(--studio-paper); color: var(--studio-muted); font-size: 11px; }
 .command-search-footer kbd { margin-inline: 1px; }
 
-.cad-shell :is(a, button, summary, input, select, textarea, [tabindex]):focus-visible,
-.tree-context-menu button:focus-visible { outline: 2px solid var(--studio-blue); outline-offset: -2px; }
+.cad-shell :is(a, button, summary, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--studio-blue); outline-offset: -2px; }
 .cad-shell :is(.desktop-titlebar, .studio-pane-header) :focus-visible { outline-color: var(--studio-indicator); }
 .cad-shell :is(button, summary, a):enabled { transition: background-color var(--studio-motion-fast), border-color var(--studio-motion-fast), color var(--studio-motion-fast); }
 
@@ -267,17 +285,21 @@
   .cad-shell .workspace-identity small, .studio-command-search > span { display: none; }
   .cad-shell .titlebar-actions button { padding-inline: 4px; }
   .studio-command-search { padding-inline: 5px; }
-  .cad-shell .viewport-panel > .operation-window { --operation-inset: 8px; }
+  .cad-shell .viewport-operation-area > .operation-window { --operation-inset: 8px; }
   .cad-shell .operation-window-reposition { display: none; }
   .modal-actions > button { flex: 1 0 auto; }
   .cad-shell .studio-pane-scroll, .cad-shell .operation-window-body { scroll-padding-block: 12px; }
 }
 @media (pointer: coarse) {
+  .cad-shell .viewport-toolbar { display: flex; flex-wrap: wrap; }
+  .cad-shell .view-tabs { flex: 1 1 auto; flex-wrap: wrap; overflow: visible; }
+  .cad-shell .view-tools { flex: 0 1 auto; flex-wrap: wrap; height: auto; margin-inline-start: auto; }
+  .cad-shell .viewport-toolbar > .preparation-preview-banner { flex-basis: 100%; }
   .cad-shell .viewport-selection-tools > button { min-width: 32px; }
   .cad-shell .studio-tree-scroll :is(.managed-tree-label, .tree-icon-button, .tree-more, .tree-branch-toggle) { min-height: 24px; }
   .studio-tree-scroll .tree-more { opacity: 1; }
   .cad-shell .workbench-confirmation :is(button, input), .cad-shell .pi-agent-composer-footer button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .cad-shell *, .tree-context-menu * { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
+  .cad-shell * { transition-duration: 0s !important; animation-duration: 0s !important; scroll-behavior: auto !important; }
 }

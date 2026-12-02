@@ -47,7 +47,24 @@ try{
     const doc='set_ui_split',box=await cad(doc,'primitive.box',{width:20,depth:20,height:20}),tool=await cad(doc,'primitive.box',{width:4,depth:30,height:30,x:8,y:-5,z:-5});const targets=[...new Set(box.triangleFaceIds)].map(topologyId=>({kind:'face',bodyId:box.bodyId,topologyId}));for(const [name,splitPolicy]of [['ReviewSet','review'],['FollowingSet','all-descendants']]){const type=await cad(doc,'property.type.create',{key:name,name,targetScope:'face',association:'required',targetMode:'multiple',splitPolicy,fields:[]});await cad(doc,'property.instance.create',{typeId:type.type.typeId,name,value:{},targets});}await cad(doc,'boolean.cut',{}, {targetBody:box.bodyId,toolBody:tool.bodyId});await open(doc);await instanceRow('FollowingSet').click();await pixels(10);await instanceRow('ReviewSet').dblclick();const panel=page.getByTestId('property-schema-panel');await panel.getByRole('status',{name:'属性关联待复核'}).waitFor();await panel.getByRole('button',{name:'用全部已验证候选替换集合（尚未保存）',exact:true}).click();await pixels(10);assert.equal(await panel.getByRole('list',{name:'关联成员'}).locator('li').count(),10);await mutate(doc,'property.instance.update',()=>panel.getByRole('button',{name:'保存实例',exact:true}).click());await close();assert.equal((await cad(doc,'property.instance.list')).instances[0].state,'active');await mutate(doc,'document.undo',()=>page.locator('.desktop-titlebar').getByRole('button',{name:'撤销',exact:true}).click());assert.equal((await cad(doc,'property.instance.list')).instances[0].state,'needs-review');await instanceRow('ReviewSet').dblclick();await panel.getByRole('status',{name:'属性关联待复核'}).waitFor();await page.screenshot({path:path.join(screenshots,'split-review.png'),fullPage:true});
   });
   await check('collection fields remain readable and window controls reachable on a narrow display',async()=>{
-    await page.setViewportSize({width:700,height:850});const panel=page.getByTestId('property-schema-panel');await panel.getByRole('list',{name:'关联成员'}).scrollIntoViewIfNeeded();assert.ok(await panel.getByRole('button',{name:'添加当前选择',exact:true}).isVisible());const button=page.getByRole('button',{name:'关闭操作窗口',exact:true});assert.equal(await button.evaluate(node=>{const r=node.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.closest('button')===node;}),true);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(screenshots,'narrow.png'),fullPage:true});
+    await page.setViewportSize({width:700,height:850});
+    const panel=page.getByTestId('property-schema-panel');
+    await panel.getByRole('list',{name:'关联成员'}).scrollIntoViewIfNeeded();
+    assert.ok(await panel.getByRole('button',{name:'添加当前选择',exact:true}).isVisible());
+    const button=page.getByRole('button',{name:'关闭操作窗口',exact:true});
+    const geometry=await button.evaluate(node=>{
+      const r=node.getBoundingClientRect();
+      const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+      const containers=[];
+      for(let current=node;current;current=current.parentElement){
+        const {top,bottom}=current.getBoundingClientRect();
+        containers.push({name:current.className,top,bottom,scrollTop:current.scrollTop,overflow:getComputedStyle(current).overflow});
+      }
+      return {reachable:hit?.closest('button')===node,hit:hit?.className,containers};
+    });
+    assert.equal(geometry.reachable,true,JSON.stringify(geometry));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:path.join(screenshots,'narrow.png'),fullPage:true});
   });
   assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:passed.length,browserErrors:errors,screenshots},null,2));
 }catch(error){if(page){await page.screenshot({path:path.join(screenshots,'failure.png'),fullPage:true});console.error((await page.locator('body').innerText()).slice(-9000));}throw error;}

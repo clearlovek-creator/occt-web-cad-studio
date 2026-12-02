@@ -3,13 +3,19 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { StudioIcon } from "./StudioIcon";
 
-export function WorkbenchDialog({ title, children, actions, onCancel, busy = false, className }: {
+export function focusedWorkbenchControl() {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body ? active : null;
+}
+
+export function WorkbenchDialog({ title, children, actions, onCancel, busy = false, className, returnFocusTo }: {
   title: string;
   children: ReactNode;
   actions?: ReactNode;
   onCancel: () => void;
   busy?: boolean;
   className?: string;
+  returnFocusTo?: HTMLElement | null;
 }) {
   const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
@@ -17,18 +23,20 @@ export function WorkbenchDialog({ title, children, actions, onCancel, busy = fal
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    const trigger = document.activeElement;
+    const trigger = returnFocusTo ?? focusedWorkbenchControl();
+    const initialFocus = dialog.querySelector<HTMLElement>("[data-initial-focus]:not(:disabled)");
+    initialFocus?.setAttribute("autofocus", "");
     dialog.showModal();
-    dialog.querySelector<HTMLElement>("[data-initial-focus]:not(:disabled)")?.focus({ preventScroll: true });
+    if (initialFocus && document.activeElement !== initialFocus) initialFocus.focus({ preventScroll: true });
     return () => {
       dialog.close();
       const remaining = Array.from(document.querySelectorAll("dialog:modal"));
-      if (trigger instanceof HTMLElement && trigger.isConnected &&
+      if (trigger?.isConnected &&
           (!remaining.length || remaining.some(parent => parent.contains(trigger)))) {
         trigger.focus({ preventScroll: true });
       }
     };
-  }, []);
+  }, [returnFocusTo]);
 
   return <dialog ref={ref} className={["workbench-confirmation", actions && "structured-dialog", className].filter(Boolean).join(" ")} aria-labelledby={titleId}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!busy) onCancel(); }}

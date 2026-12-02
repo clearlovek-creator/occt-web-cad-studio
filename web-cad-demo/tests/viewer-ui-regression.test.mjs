@@ -260,17 +260,19 @@ test("Chamfer is exposed from edge selection through the workbench and feature t
   assert.match(featureGraph, /"detail\.offset": "Offset"/);
 });
 test("Feature editor restores scalar expressions and exposes project variables", async () => {
-  const [source, css] = await Promise.all([
+  const [source, css, missingVariableEditor] = await Promise.all([
     readFile(new URL("../app/FeatureHistoryControls.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/globals.css", import.meta.url), "utf8"),
+    readFile(new URL("../app/workbench/MissingVariableEditor.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(source, /feature\.stringParameters\["expr\." \+ key\]/);
   assert.match(source, /Record<string, string>/);
   assert.match(source, /placeholder="数值、单位或变量表达式"/);
   assert.match(source, /model\?\.variables/);
   assert.match(source, /工程变量/);
-  assert.match(source, /aria-label="创建缺失变量"/);
-  assert.match(source, /创建并重试/);
+  assert.match(source, /<MissingVariableEditor/);
+  assert.match(missingVariableEditor, /aria-label="创建缺失变量"/);
+  assert.match(missingVariableEditor, /创建并重试/);
   assert.doesNotMatch(source, /aria-label=\{["]特征参数 ["].*type="number"/);
   assert.match(css, /\.feature-expression-input/);
   assert.match(css, /\.feature-variable-reference/);
@@ -297,7 +299,7 @@ test("surface creation uses one dropdown and geometry tree distinguishes Sheet B
   ]);
   assert.match(source, /activeOperation === "surfaces"/);
   assert.match(panel, /aria-label="基础面类型"/);
-  assert.match(panel, /const createSurface/);
+  assert.match(panel, /create\(`surface\.\$\{surface\}`,\s*surfaceFields\[surface\]\)/);
   assert.match(panel, /coordinateSystemId/);
   assert.match(metadataPanels, /body\.kind === "sheet"/);
   assert.match(featureGraph, /surface\.sphere/);

@@ -1084,11 +1084,6 @@ button { color: inherit; }
 .view-tools .render-all-button { width: auto; min-width: 48px; padding: 0 8px; color: var(--cad-accent); font-weight: 650; }
 .view-tools .render-all-button:disabled { opacity: .45; cursor: not-allowed; }
 .selection-marquee { position: absolute; z-index: 4; pointer-events: none; border: 1px solid var(--cad-accent); background: rgba(85,199,232,.14); box-shadow: 0 0 0 1px rgba(8,17,25,.5) inset; }
-.viewport-context-menu { position: absolute; z-index: 12; min-width: 168px; padding: 5px; border: 1px solid rgba(95,194,220,.36); border-radius: 7px; background: rgba(14,28,38,.96); box-shadow: 0 14px 28px rgba(0,0,0,.34), 0 0 0 1px rgba(255,255,255,.04); backdrop-filter: blur(12px); }
-.viewport-context-menu button { display: block; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--cad-text-2); text-align: left; font-size: 11px; cursor: pointer; }
-.viewport-context-menu button:hover, .viewport-context-menu button:focus-visible { outline: 0; background: rgba(95,194,220,.14); color: var(--cad-text); }
-.viewport-context-menu button:active { transform: scale(.98); }
-@media (prefers-reduced-motion: reduce) { .viewport-context-menu button { transition: none; } }
 .body-opacity-editor{display:grid;grid-template-columns:auto minmax(100px,1fr) auto;align-items:center;gap:6px;grid-column:1/-1;color:var(--cad-muted,#8ca2af);font-size:9px}.body-opacity-editor input{min-width:0;accent-color:var(--cad-accent,#5fc2dc)}.body-opacity-editor output{min-width:34px;color:var(--cad-text,#dce8ee);font:9px Consolas,monospace;text-align:right}
 
 .body-tree-actions .body-mesh-visibility-button {
@@ -1197,3 +1192,4 @@ button { color: inherit; }
 .loft-result-preview { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--cad-border); }
 .loft-modeling .feature-input-actions { position: sticky; bottom: 0; padding-top: 12px; background: var(--cad-panel); }
 @media (max-width: 640px) { .loft-source-row { grid-template-columns: minmax(0, 1fr); } .loft-section-list > li { flex-wrap: wrap; } }
+

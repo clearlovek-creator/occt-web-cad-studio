@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {CommandEditSession,isReadOnlyCommand} from "./modeling/command-edit-session";
 import {CommandEditScope} from "./modeling/CommandEditScope";
 import * as THREE from "three";
@@ -41,7 +41,8 @@ import {SourceAuditPanel} from './SourceAuditPanel';
 import {SourceRecoveryBanner} from './workbench/SourceRecoveryBanner';
 import { ProjectLoadStatus } from "./workbench/ProjectLoadStatus";
 import { OperationWindow } from "./workbench/OperationWindow";
-import { WorkbenchDialog } from "./workbench/WorkbenchDialog";
+import { afterWorkbenchContextPress, useWorkbenchPopover, WorkbenchContextMenu } from "./workbench/WorkbenchPopover";
+import { focusedWorkbenchControl, WorkbenchDialog } from "./workbench/WorkbenchDialog";
 import { StudioIcon } from "./workbench/StudioIcon";
 import { SimulationModePanel } from "./workbench/SimulationModePanel";
 import { CommandDock, defaultStudioPanels, studioPanels, type SelectionDetails, type StudioPanel } from "./workbench/StudioPanels";
@@ -169,7 +170,7 @@ const dockedOperations = new Set<OperationKind>(["primitives", "surfaces", "tran
 const wideOperations = new Set<OperationKind>(["mesh", "simulation", "workspace", "backups", "sources", "propertyTypes", "agentSettings"]);
 
 type DocumentOwner = { documentId: string; stateToken: string | null };
-type ProjectSwitch = DocumentOwner & { label: string; run: () => Promise<void> };
+type ProjectSwitch = DocumentOwner & { label: string; run: () => Promise<void>; returnFocusTo: HTMLElement | null };
 type DeleteConfirmation = DocumentOwner & { title: string; description: string; run: () => Promise<void> };
 function ownsDocumentState(intent: DocumentOwner) {
   const snapshot = modelingController.getSnapshot();
@@ -193,6 +194,7 @@ function disposeObject(object: THREE.Object3D) {
 export default function CadDemo() {
   const mountRef = useRef<HTMLDivElement>(null);
   const menuProjectInputRef = useRef<HTMLInputElement>(null);
+  const openProjectOrigin = useRef<HTMLElement | null>(null);
   const menuStepInputRef = useRef<HTMLInputElement>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<ViewportCamera | null>(null);
@@ -207,11 +209,13 @@ export default function CadDemo() {
   const [panelVisibility, setPanelVisibility] = useState(defaultStudioPanels);
   const [panelMenuOpen, setPanelMenuOpen] = useState(false);
   const [commandSearchOpen, setCommandSearchOpen] = useState(false);
+  const commandSearchOrigin = useRef<HTMLElement | null>(null);
   useEffect(() => {
     function openCommandSearch(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey ||
         !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      commandSearchOrigin.current = focusedWorkbenchControl();
       setPanelMenuOpen(false);
       setCommandSearchOpen(true);
     }
@@ -219,36 +223,24 @@ export default function CadDemo() {
     return () => document.removeEventListener("keydown", openCommandSearch);
   }, []);
   const [treeQuery, setTreeQuery] = useState("");
-  const panelMenuRef = useRef<HTMLDivElement>(null);
+  const panelMenuTrigger = useRef<HTMLButtonElement>(null);
+  const panelPopover = useWorkbenchPopover(panelMenuOpen, panelMenuTrigger, () => setPanelMenuOpen(false));
   const changePanel = useCallback((id: StudioPanel, visible: boolean) => {
     setPanelVisibility(current => ({ ...current, [id]: visible }));
   }, []);
+  const hidePanelFromHeader = (id: StudioPanel) => {
+    changePanel(id, false);
+    panelMenuTrigger.current?.focus();
+  };
   const restorePanels = useCallback(() => {
     setPanelVisibility(defaultStudioPanels);
     setMessagesExpanded(true);
     setAgentOpen(false);
     setPanelMenuOpen(false);
-    panelMenuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+    if (panelMenuTrigger.current?.getAttribute("aria-expanded") === "true") {
+      panelMenuTrigger.current.focus({ preventScroll: true });
+    }
   }, []);
-  useEffect(() => {
-    if (!panelMenuOpen) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!panelMenuRef.current?.contains(event.target as Node)) setPanelMenuOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
-      event.preventDefault();
-      if (event.repeat) return;
-      setPanelMenuOpen(false);
-      panelMenuRef.current?.querySelector("button")?.focus({ preventScroll: true });
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape, true);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape, true);
-    };
-  }, [panelMenuOpen]);
   const changeDisplayMode = useCallback((value: ViewportDisplay) => {
     displayModeRef.current = value;
     setDisplayMode(value);
@@ -363,8 +355,7 @@ export default function CadDemo() {
   const [dragPreview, setDragPreview] = useState<{ width: number; depth: number; height: number; x: number; y: number } | null>(null);
   const [dragStage, setDragStage] = useState<"idle" | "base" | "height">("idle");
   const [parameterDraft, setParameterDraft] = useState<{ kind: GridDragKind; parameters: Record<string, unknown>; version: number } | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ left: number; top: number } | null>(null);
-  const viewportMenuRef = useRef<HTMLDivElement>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [deletingBodyId, setDeletingBodyId] = useState<string | null>(null);
   const [status, setStatus] = useState("正在连接 OCCT 几何服务…");
   const [propertySelectionCount,setPropertySelectionCount]=useState({total:0,visible:0});
@@ -373,7 +364,7 @@ export default function CadDemo() {
   const [viewportEpoch, setViewportEpoch] = useState(0);
   const [activeOperation, setOperation] = useState<OperationKind | null>(null);
   const [saveName, setSaveName] = useState("");
-  const [saveNamePrompt, setSaveNamePrompt] = useState<{ documentId: string; copy: boolean } | null>(null);
+  const [saveNamePrompt, setSaveNamePrompt] = useState<{ documentId: string; copy: boolean; returnFocusTo: HTMLElement | null } | null>(null);
   const [saveNameError, setSaveNameError] = useState<string | null>(null);
   const savingProjectRef = useRef(false);
   const checkingSwitchRef = useRef(false);
@@ -484,35 +475,6 @@ export default function CadDemo() {
   const [gridVisible, setGridVisible] = useState(true);
   const gridVisibleRef = useRef(gridVisible);
   useEffect(() => {gridVisibleRef.current=gridVisible;if(gridRef.current)gridRef.current.visible=gridVisible&&Boolean(constructionFrameRef.current);invalidateViewportRef.current();},[gridVisible]);
-  useLayoutEffect(() => {
-    if (!contextMenu) return;
-    const menu = viewportMenuRef.current;
-    const viewport = mountRef.current;
-    if (!menu || !viewport) return;
-    menu.style.left = `${Math.max(0, Math.min(contextMenu.left, viewport.clientWidth - menu.offsetWidth))}px`;
-    menu.style.top = `${Math.max(0, Math.min(contextMenu.top, viewport.clientHeight - menu.offsetHeight))}px`;
-    menu.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
-  }, [contextMenu]);
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = (event: PointerEvent) => {
-      const target = event.target;
-      if (target instanceof Element && target.closest(".viewport-context-menu")) return;
-      setContextMenu(null);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || (event.target instanceof Element && event.target.closest("dialog[open]"))) return;
-      event.preventDefault();
-      setContextMenu(null);
-      mountRef.current?.focus({ preventScroll: true });
-    };
-    window.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", closeOnEscape, true);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", closeOnEscape, true);
-    };
-  }, [contextMenu]);
   useEffect(() => {
     const value = window.localStorage.getItem("occt.projectDockWidth");
     if (value === null) return;
@@ -1857,7 +1819,8 @@ export default function CadDemo() {
     };
     cancelDragRef.current = clearDragGhost;
     const onDragKey = (event: KeyboardEvent) => {
-      if (!dragModelingRef.current || event.defaultPrevented || event.isComposing) return;
+      if (!dragModelingRef.current || event.defaultPrevented || event.isComposing ||
+          (event.target instanceof Element && event.target.closest("dialog[open], [popover]"))) return;
       if (event.key === "Escape" && !event.repeat) {
         event.preventDefault();
         exitDragModeling();
@@ -2107,11 +2070,9 @@ export default function CadDemo() {
         changeSelectionMode("body");
         applyBodySelection([bodyId]);
       }
-      const rect = mount.getBoundingClientRect();
-      setContextMenu({
-        left: event.clientX - rect.left,
-        top: event.clientY - rect.top,
-      });
+      mount.focus({ preventScroll: true });
+      const point = { x: event.clientX, y: event.clientY };
+      afterWorkbenchContextPress(event, () => setContextMenu(point));
     };
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
@@ -2717,10 +2678,10 @@ export default function CadDemo() {
     await intent.run();
   }, []);
 
-  const requestProjectSwitch = useCallback(async (label: string, run: () => Promise<void>) => {
+  const requestProjectSwitch = useCallback(async (label: string, run: () => Promise<void>, returnFocusTo = focusedWorkbenchControl()) => {
     if (checkingSwitchRef.current || savingProjectRef.current || modelingController.hasPendingMutation()) return;
     const { documentId, stateToken } = modelingController.getSnapshot();
-    const intent = { documentId, stateToken, label, run };
+    const intent = { documentId, stateToken, label, run, returnFocusTo };
     checkingSwitchRef.current = true;
     try {
       const project = await modelingController.getWorkspaceMetadata(documentId);
@@ -2733,7 +2694,7 @@ export default function CadDemo() {
     }
   }, [runProjectSwitch]);
 
-  const saveProjectFromMenu = useCallback(async (nameInput?: string, copy = false) => {
+  const saveProjectFromMenu = useCallback(async (nameInput?: string, copy = false, returnFocusTo = focusedWorkbenchControl()) => {
     if (savingProjectRef.current || modelingController.hasPendingMutation()) return;
     const documentId = modelingController.getSnapshot().documentId;
     if (nameInput !== undefined && (saveNamePrompt?.documentId !== documentId || saveNamePrompt.copy !== copy)) return;
@@ -2756,7 +2717,7 @@ export default function CadDemo() {
       if (nameInput === undefined && (copy || !project.name.trim() || project.name.trim() === "未命名工程")) {
         setSaveName(copy && project.name !== "未命名工程" ? project.name : "");
         setSaveNameError(null);
-        setSaveNamePrompt({ documentId, copy });
+        setSaveNamePrompt({ documentId, copy, returnFocusTo: continuation?.returnFocusTo ?? returnFocusTo });
         waitingForName = true;
         return;
       }
@@ -2868,7 +2829,7 @@ export default function CadDemo() {
     return { enabled: !busy, reason: busy ? "几何服务正在计算" : undefined };
   }, [activeOperation, activeTool, busy, commandBusy, controllerState.history, displayMode, dragModeling, gridVisible, model, selectedBodyId, selectedId, selectionMode, sourceRecoveryBlocked, viewerReady]);
 
-  const handleCommand = useCallback(async (id: WorkbenchCommand) => {
+  const handleCommand = useCallback(async (id: WorkbenchCommand, returnFocusTo = focusedWorkbenchControl()) => {
     if(id==="project.workspaces"){setActiveOperation("workspace");return;}
     if(id==="project.backups"){setActiveOperation("backups");return;}
     if(id==="project.sources"){setSourcePanelView('audit');setActiveOperation("sources");return;}
@@ -2913,10 +2874,10 @@ export default function CadDemo() {
       selectViewportMode(id.slice("select.".length) as SelectionMode);
       return;
     }
-    if (id === "file.new") { await requestProjectSwitch("新建工程", createNewProject); return; }
-    if (id === "file.open") { menuProjectInputRef.current?.click(); return; }
-    if (id === "file.save") { await saveProjectFromMenu(); return; }
-    if (id === "file.saveAs") { await saveProjectFromMenu(undefined, true); return; }
+    if (id === "file.new") { await requestProjectSwitch("新建工程", createNewProject, returnFocusTo); return; }
+    if (id === "file.open") { openProjectOrigin.current = returnFocusTo; menuProjectInputRef.current?.click(); return; }
+    if (id === "file.save") { await saveProjectFromMenu(undefined, false, returnFocusTo); return; }
+    if (id === "file.saveAs") { await saveProjectFromMenu(undefined, true, returnFocusTo); return; }
     if (id === "file.importStep") { menuStepInputRef.current?.click(); return; }
     if (id === "file.exportStep") { await exportStepFromMenu(); return; }
     if (id === "view.fit") {
@@ -3222,16 +3183,18 @@ export default function CadDemo() {
       <header className="desktop-titlebar">
         <div className="app-identity"><span className="app-mark" aria-hidden="true"><StudioIcon name="box" size={18} /></span><strong>OCCT Web Studio</strong></div>
         <div className="window-document"><button type="button" className="workspace-identity" aria-label="工程名称与恢复" onClick={()=>setActiveOperation("workspace")}><strong>{projectName}{workspace.project?.hasChangesSinceExport ? "*" : ""}</strong><small title={workspace.error || workspace.project?.recoveryWarning || "操作成功后的工程数据可由后台恢复；下载备份是独立文件。"}>R{model?.revision ?? "—"} · {workspace.error ? "工程状态不可用" : workspace.project && !workspace.project.recoverable ? "恢复快照不可用 · 请打开备份" : workspace.project?.recoveryWarning ? "工程已执行异常恢复 · 请核对数据" : workspace.project?.hasChangesSinceExport ? "后台恢复可用 · 有更改未生成备份" : workspace.project ? "备份包已生成 · 此后无新更改" : "正在读取工程状态"}</small></button></div>
-        <div className="titlebar-actions" aria-label="常用操作"><button title="保存工程" aria-label="保存工程" disabled={!commandAvailability("file.save").enabled} onClick={() => void handleCommand("file.save")}><StudioIcon name="save" /></button><button title="撤销" aria-label="撤销" disabled={!commandAvailability("edit.undo").enabled} onClick={() => void handleCommand("edit.undo")}><StudioIcon name="undo" /></button><button title="重做" aria-label="重做" disabled={!commandAvailability("edit.redo").enabled} onClick={() => void handleCommand("edit.redo")}><StudioIcon name="redo" /></button><button className={agentOpen ? "active" : ""} aria-pressed={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>AI 助手</button><button aria-label="大模型设置" title="大模型设置" onClick={() => setActiveOperation("agentSettings")}><StudioIcon name="settings" /></button><button aria-label="当前能力" title="当前能力" onClick={() => setActiveOperation("capabilities")}><StudioIcon name="help" /></button></div>
-        <button type="button" className="studio-command-search" aria-label="查找命令" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="查找命令（Ctrl+K）" onClick={() => setCommandSearchOpen(true)}><StudioIcon name="search" size={16} /><span>查找命令</span><kbd>Ctrl K</kbd></button>
+        <div className="titlebar-actions" aria-label="常用操作"><button title="保存工程" aria-label="保存工程" disabled={!commandAvailability("file.save").enabled} onClick={event => void handleCommand("file.save", event.currentTarget)}><StudioIcon name="save" /></button><button title="撤销" aria-label="撤销" disabled={!commandAvailability("edit.undo").enabled} onClick={() => void handleCommand("edit.undo")}><StudioIcon name="undo" /></button><button title="重做" aria-label="重做" disabled={!commandAvailability("edit.redo").enabled} onClick={() => void handleCommand("edit.redo")}><StudioIcon name="redo" /></button><button className={agentOpen ? "active" : ""} aria-pressed={agentOpen} onClick={() => setAgentOpen(!agentOpen)}>AI 助手</button><button aria-label="大模型设置" title="大模型设置" onClick={() => setActiveOperation("agentSettings")}><StudioIcon name="settings" /></button><button aria-label="当前能力" title="当前能力" onClick={() => setActiveOperation("capabilities")}><StudioIcon name="help" /></button></div>
+        <button type="button" className="studio-command-search" aria-label="查找命令" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title="查找命令（Ctrl+K）" onClick={event => { commandSearchOrigin.current = event.currentTarget; setCommandSearchOpen(true); }}><StudioIcon name="search" size={16} /><span>查找命令</span><kbd>Ctrl K</kbd></button>
         <div className="window-state" role="status"><span className={`service-led${commandBusy ? " busy" : commandError ? " failed" : ""}`} />{commandBusy ? "正在处理" : commandError ? "操作未完成" : model ? "工作区就绪" : "等待模型"}</div>
       </header>
 
-      <CommandChrome availability={commandAvailability} onCommand={(id) => void handleCommand(id)} />
+      <CommandChrome availability={commandAvailability} onCommand={(id, trigger) => void handleCommand(id, trigger)} />
       <input ref={menuProjectInputRef} type="file" accept=".cadproj,.xbf,application/vnd.webcad.project,application/x-occt-xbf" hidden onChange={(event) => {
         const file = event.target.files?.[0];
         event.target.value = "";
-        if (file) void requestProjectSwitch("打开工程", () => openProjectFromMenu(file));
+        const origin = openProjectOrigin.current;
+        openProjectOrigin.current = null;
+        if (file) void requestProjectSwitch("打开工程", () => openProjectFromMenu(file), origin);
       }} />
       <input ref={menuStepInputRef} type="file" accept=".step,.stp,application/step" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importStepFromMenu(file); }} />
 
@@ -3244,7 +3207,7 @@ export default function CadDemo() {
             onEditInstance={(typeId, instanceId) => { setInstanceTypeId(typeId); setPropertyInstanceId(instanceId); setActiveOperation("properties"); }}
             onSelectInstance={selectPropertyInstance}
             onOpenMesh={() => setActiveOperation("mesh")} onOpenSimulation={() => setActiveOperation("simulation")}
-            onSelectTarget={selectTargetFromProperty} onSelectTargets={targets=>void selectTargetsFromProperty(targets)} onError={setError} query={treeQuery} onQuery={setTreeQuery} onHide={() => changePanel("tree", false)} geometry={
+            onSelectTarget={selectTargetFromProperty} onSelectTargets={targets=>void selectTargetsFromProperty(targets)} onError={setError} query={treeQuery} onQuery={setTreeQuery} onHide={() => hidePanelFromHeader("tree")} geometry={
               <FeatureTree query={treeQuery} features={model?.features ?? []} bodies={(model?.bodyMetadata || []).map((body) => ({ ...body, topologyRevision: body.topologyRevision || 0 }))}
               activeBodyId={model?.activeBodyId || model?.bodyId || null} selectedBodyId={selectedBodyId} selectedBodyIds={selectedBodyIds}
               onSelectBody={selectBodiesFromTree} onActivateBody={activateBodyFromTree} onEditFeature={editFeatureFromTree} onFeatureAction={async (id, action, owner) => {
@@ -3284,7 +3247,7 @@ export default function CadDemo() {
         />
 
         <section className={"center-stage" + (!panelVisibility.console ? " messages-hidden" : messagesExpanded ? " messages-expanded" : " messages-collapsed")} style={{ "--output-dock-height": `${outputHeight}px` } as React.CSSProperties}>
-          <div className="viewport-toolbar">
+          <div className="viewport-toolbar" data-popover-layout>
             <div className="view-tabs">
               <strong>视图</strong>
               <select className="studio-view-select" aria-label="投影方式" value={projection} disabled={!viewerReady} onChange={event => changeProjectionRef.current(event.target.value as ViewportProjection)}>
@@ -3309,11 +3272,11 @@ export default function CadDemo() {
               <button onClick={() => void handleCommand("view.iso")} aria-label="轴测视图" title="轴测视图"><StudioIcon name="iso" /></button>
               <button onClick={() => void handleCommand("view.screenshot")} disabled={!viewerReady} aria-label="截图" title="保存视口截图 PNG"><StudioIcon name="camera" /></button>
               <button className="render-all-button" onClick={() => void renderAllBodies()} disabled={busy || !model} title="加载全部 Body 的高精度 BRep">全量</button>
-              <div className="studio-panel-popover" ref={panelMenuRef} onBlur={event => {
+              <div className="studio-panel-popover" onKeyDown={panelPopover.onEscape} onBlur={event => {
                 if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setPanelMenuOpen(false);
               }}>
-                <button type="button" aria-expanded={panelMenuOpen} aria-controls={panelMenuOpen ? "studio-panel-menu" : undefined} aria-label="面板设置" title="显示或隐藏面板" onClick={() => setPanelMenuOpen(open => !open)}><StudioIcon name="columns" /></button>
-                {panelMenuOpen && <div id="studio-panel-menu" className="studio-panel-menu" role="group" aria-label="面板可见性">
+                <button ref={panelMenuTrigger} type="button" aria-expanded={panelMenuOpen} aria-controls={panelMenuOpen ? "studio-panel-menu" : undefined} aria-label="面板设置" title="显示或隐藏面板" onClick={() => setPanelMenuOpen(open => !open)}><StudioIcon name="columns" /></button>
+                {panelMenuOpen && <div {...panelPopover.popupProps} id="studio-panel-menu" className="workbench-popover studio-panel-menu" role="group" aria-label="面板可见性">
                   <strong>显示 / 隐藏面板</strong>
                   {Object.entries(studioPanels).map(([id, label]) => <label key={id}><input type="checkbox" checked={panelVisibility[id as StudioPanel] && (id !== "commands" || !agentOpen)} onChange={event => {
                     changePanel(id as StudioPanel, event.target.checked);
@@ -3328,13 +3291,16 @@ export default function CadDemo() {
               <button type="button" onClick={() => handlePreparationPreview(null)}>退出预览，返回工程</button>
             </div>}
           </div>
-          <section className="viewport-panel">
+          <section className="viewport-panel" data-modeling={dragModeling ? "drag" : "standard"}>
             <SourceRecoveryBanner onBlocked={setSourceRecoveryBlocked} onOpen={()=>{setSourcePanelView('restores');setActiveOperation('sources');}} onReload={async()=>{if(!await restoreOrCreateModel())throw Error('工程尚未成功载入，请先核对后台状态。');}}/>
             <ProjectLoadStatus documentId={controllerState.documentId} active={!sourceRecoveryBlocked&&(!model || commandBusy&&controllerState.pendingOperation==='document.view')}/>
             <div ref={mountRef} id="cad-viewport" className="viewport" tabIndex={0} aria-label="3D 视口" data-testid="cad-viewport" data-projection={projection} data-display-mode={displayMode} onKeyDown={(event) => {
               if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
               event.preventDefault();
-              if (!dragModeling || dragStage === "idle") setContextMenu({ left: 12, top: 12 });
+              if (!dragModeling || dragStage === "idle") {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setContextMenu({ x: rect.left + 12, y: rect.top + 12 });
+              }
             }} />
             <span ref={snapMarkerRef} className="construction-snap-marker" aria-hidden="true" />
             <div className="studio-view-cube" aria-label="标准视图">
@@ -3361,22 +3327,20 @@ export default function CadDemo() {
               <div><button type="button" onClick={() => changeModelingMethod(false)} title="Alt+M，保留当前尺寸与位置">参数输入</button>{dragStage === "height" && <button type="button" onClick={() => reselectDragBaseRef.current()} title="Backspace，保留起点，重新绘制底面">重选底面</button>}<button type="button" onClick={exitDragModeling} title="Esc，取消当前绘制并退出拖拽建模">取消绘制</button></div>
             </div>}
             <div className="viewport-hint">{dragModeling ? `${constructionInfo.error || gridDragInstruction(dragPrimitive, dragStage)} · ${constructionInfo.frame?.name || constructionId} ${constructionPlane} · 法向 ${CONSTRUCTION_AXES[constructionPlane][2]} · 网格 ${gridStep} mm · 吸附 ${snapStep} mm${geometrySnap ? " · 几何吸附" : ""} · Alt+M 参数输入 · Esc 退出拖拽${dragPrimitive === "tube" ? " · 内半径默认外半径的 60%" : dragPrimitive === "prism" ? " · 默认六棱柱" : ["pyramid", "wedge"].includes(dragPrimitive) ? " · 顶部尺寸默认底部的 50%" : ""}` : "左键点选 / 框选 · 中键旋转 · Shift + 拖动平移 · 滚轮缩放"}</div>
-            {contextMenu && <div ref={viewportMenuRef} className="viewport-context-menu" role="menu" aria-label="视口操作" onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
-              const { key } = event;
-              if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
-              event.preventDefault();
-              const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
-              const current = items.indexOf(document.activeElement as HTMLButtonElement);
-              const next = key === "Home" ? 0 : key === "End" ? items.length - 1 : (current + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-              items[next]?.focus();
-            }}>
-              <button type="button" role="menuitem" disabled={commandBusy || !model?.bodyCount} onClick={() => { setContextMenu(null); void renderAllBodies(); }}>全量渲染</button>
-              <button type="button" role="menuitem" disabled={!viewerReady || !model?.bodyCount} onClick={() => { setContextMenu(null); void handleCommand("view.fit"); }}>适应窗口</button>
-              <button type="button" role="menuitem" onClick={() => { setContextMenu(null); selectViewportMode("body"); }}>体选择 / 框选</button>
-              {selectedBodyIds.length > 0 && <button type="button" role="menuitem" disabled={commandBusy || sourceRecoveryBlocked} onClick={() => void hideSelectedBodies()}>隐藏所选 Body</button>}
-              <button type="button" role="menuitem" onClick={() => { setContextMenu(null); applyBodySelection([]); }}>清除选择</button>
-            </div>}
-            {!operationDocked && operationEditor}
+            {contextMenu && <WorkbenchContextMenu className="viewport-context-menu" label="视口操作" point={contextMenu} onClose={() => setContextMenu(null)} restoreFocus={() => mountRef.current?.focus({ preventScroll: true })}>
+              {([
+                ["全量渲染", commandBusy || !model?.bodyCount, renderAllBodies],
+                ["适应窗口", !viewerReady || !model?.bodyCount, () => handleCommand("view.fit")],
+                ["体选择 / 框选", false, () => selectViewportMode("body")],
+                ...(selectedBodyIds.length ? [["隐藏所选 Body", commandBusy || sourceRecoveryBlocked, hideSelectedBodies] as const] : []),
+                ["清除选择", false, () => applyBodySelection([])],
+              ] as const).map(([label, disabled, action]) => <button key={label} type="button" role="menuitem" tabIndex={-1} disabled={disabled} onClick={() => {
+                setContextMenu(null);
+                mountRef.current?.focus({ preventScroll: true });
+                void action();
+              }}>{label}</button>)}
+            </WorkbenchContextMenu>}
+            {!operationDocked && operationEditor && <div className="viewport-operation-area">{operationEditor}</div>}
           </section>
           <div className="import-output-slot">
             <ModelingTaskStatus key={`task-${controllerState.documentId}`} documentId={controllerState.documentId} tasks={controllerState.modelingTasks} notice={controllerState.modelingTaskNotice} importStatus={controllerState.stepImportStatus} onReconciled={result=>handleDirectModel(result as ModelData)}/>
@@ -3389,7 +3353,7 @@ export default function CadDemo() {
               <button type="button" aria-pressed={outputTab === "journal"} aria-expanded={messagesExpanded && outputTab === "journal"} aria-controls="workbench-command-log" onClick={() => { setOutputTab("journal"); setMessagesExpanded(outputTab !== "journal" || !messagesExpanded); }}>命令日志{failedCommands > 0 ? ` · ${failedCommands} 条失败记录` : ""}</button>
               <button type="button" aria-pressed={outputTab === "measurements"} aria-expanded={messagesExpanded && outputTab === "measurements"} aria-controls="workbench-measurements" onClick={() => { setOutputTab("measurements"); setMessagesExpanded(outputTab !== "measurements" || !messagesExpanded); }}>测量结果</button>
               {!messagesExpanded && <span className={error ? "message-summary error" : "message-summary"} title={error ?? status}>{error ?? status}</span>}
-              <button type="button" className="studio-close-output" title="隐藏消息面板" aria-label="隐藏消息面板" onClick={() => changePanel("console", false)}><StudioIcon name="close" /></button>
+              <button type="button" className="studio-close-output" title="隐藏消息面板" aria-label="隐藏消息面板" onClick={() => hidePanelFromHeader("console")}><StudioIcon name="close" /></button>
             </div>
             <div id="workbench-command-log" hidden={!messagesExpanded || outputTab !== "journal"}><CommandJournal key={controllerState.documentId} documentId={controllerState.documentId} active={messagesExpanded && outputTab === "journal"} entries={documentLog} onClear={clearDocumentJournal} onClearTasks={() => modelingController.clearCompletedModelingTasks()} /></div>
             <div id="workbench-messages" className="studio-messages" hidden={!messagesExpanded || outputTab !== "messages"}>
@@ -3404,7 +3368,7 @@ export default function CadDemo() {
           </section>
         </section>
         <aside className="studio-right-dock" aria-label="右侧工作区" hidden={!agentOpen && !panelVisibility.commands}>
-          <CommandDock version={commandTabVersion} details={details} help={activeOperation ? OPERATION_META[activeOperation].subtitle : "从 Ribbon 选择命令。按 Alt+M 在拖拽和参数建模之间切换。"} hidden={!panelVisibility.commands || agentOpen} onClose={() => changePanel("commands", false)}>
+          <CommandDock version={commandTabVersion} details={details} help={activeOperation ? OPERATION_META[activeOperation].subtitle : "从 Ribbon 选择命令。按 Alt+M 在拖拽和参数建模之间切换。"} hidden={!panelVisibility.commands || agentOpen} onClose={() => hidePanelFromHeader("commands")}>
             {operationDocked ? operationEditor : activeOperation ? <p className="studio-empty">正在使用 {OPERATION_META[activeOperation].title}。</p> : <div className="studio-command-empty">
               <button type="button" disabled={!commandAvailability("primitive.box").enabled} onClick={() => void handleCommand("primitive.box")}><StudioIcon name="box" size={22} />长方体</button>
               <p>从 Ribbon 选择命令设置参数。</p>
@@ -3414,9 +3378,9 @@ export default function CadDemo() {
         </aside>
       </section>
 
-      {commandSearchOpen && <CommandSearch availability={commandAvailability}
-        onClose={() => setCommandSearchOpen(false)} onRun={id => { setCommandSearchOpen(false); void handleCommand(id); }} />}
-      {projectSwitch && <WorkbenchDialog key="project-switch" title="当前工程有未保存的更改" busy={busy} onCancel={() => setProjectSwitch(null)} actions={<>
+      {commandSearchOpen && <CommandSearch availability={commandAvailability} returnFocusTo={commandSearchOrigin.current}
+        onClose={() => setCommandSearchOpen(false)} onRun={id => { setCommandSearchOpen(false); void handleCommand(id, commandSearchOrigin.current); }} />}
+      {projectSwitch && <WorkbenchDialog key="project-switch" title="当前工程有未保存的更改" busy={busy} returnFocusTo={projectSwitch.returnFocusTo} onCancel={() => setProjectSwitch(null)} actions={<>
         <button data-initial-focus type="button" onClick={() => setProjectSwitch(null)}>取消</button>
         <button type="button" onClick={() => {
           setProjectSwitch(null);
@@ -3431,7 +3395,7 @@ export default function CadDemo() {
         <p>继续{projectSwitch.label}前，可以先生成当前工程的备份。</p>
         <p>选择「直接切换」不会为当前更改生成新的备份文件。</p>
       </WorkbenchDialog>}
-      {saveNamePrompt && <WorkbenchDialog key="project-save-name" title={saveNamePrompt.copy ? "另存为" : "保存前命名工程"} busy={busy} onCancel={() => {
+      {saveNamePrompt && <WorkbenchDialog key="project-save-name" title={saveNamePrompt.copy ? "另存为" : "保存前命名工程"} busy={busy} returnFocusTo={saveNamePrompt.returnFocusTo} onCancel={() => {
         switchAfterSave.current = null;
         setSaveNamePrompt(null);
       }} actions={<>
