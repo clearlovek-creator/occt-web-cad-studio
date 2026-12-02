@@ -30,7 +30,7 @@ struct BodyRecord
   bool Visible = true;
   std::string Color = "#7b91aa";
   std::string Material;
-  double Opacity = 1.0;
+  double Opacity = 0.2;
   std::string Kind = "solid";
   mutable std::shared_ptr<const SpatialMetadata> SpatialCache;
 };

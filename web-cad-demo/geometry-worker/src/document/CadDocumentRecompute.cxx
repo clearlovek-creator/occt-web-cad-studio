@@ -103,7 +103,7 @@ struct ReplayBody
   std::string Color = "#7b91aa";
   std::string Material;
   occweb::TopologyNames Names;
-  double Opacity = 1.0;
+  double Opacity = 0.2;
 };
 
 void applyStoredMetadata(ReplayBody& body, const FeatureNode& feature,
@@ -1143,7 +1143,7 @@ std::string CadDocument::replayFeatureEdit(const std::string& requestId, const i
     const std::string sourceColor = hasLiveSource ? sourceBody->second.Color : storedMetadata("color", "#7b91aa");
     const std::string sourceMaterial = hasLiveSource ? sourceBody->second.Material : storedMetadata("material", "");
     const std::string sourceVisible = hasLiveSource ? (sourceBody->second.Visible ? "true" : "false") : storedMetadata("visible", "true");
-    const std::string sourceOpacity = hasLiveSource ? FormatBodyOpacity(sourceBody->second.Opacity) : storedMetadata("opacity", "1");
+    const std::string sourceOpacity = hasLiveSource ? FormatBodyOpacity(sourceBody->second.Opacity) : storedMetadata("opacity", "0.2");
     // Preserve logical grid coordinates, not flattened enumeration positions.
     // Retired slots get fresh Body IDs if created again; Undo alone restores old identities.
     const auto original=std::find_if(myFeatures.begin(),myFeatures.end(),[&](const FeatureNode& item){return item.Id==editedFeature.Id;});
@@ -2015,7 +2015,7 @@ std::string CadDocument::replayFeatureEdit(const std::string& requestId, const i
       restored.Visible = replay.HasMetadata ? replay.Visible : true;
       restored.Color = replay.HasMetadata ? replay.Color : "#7b91aa";
       restored.Material = replay.HasMetadata ? replay.Material : "";
-      restored.Opacity = replay.HasMetadata ? replay.Opacity : 1.0;
+      restored.Opacity = replay.HasMetadata ? replay.Opacity : 0.2;
       myBodies.emplace(bodyId, std::move(restored));
       myProperties.ReactivateBodyProperties(bodyId, "feature lifecycle restored the Body");
       const auto recoveryEntry=recoveries.find(bodyId);

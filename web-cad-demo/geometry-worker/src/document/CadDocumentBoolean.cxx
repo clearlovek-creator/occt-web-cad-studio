@@ -130,7 +130,7 @@ std::string CadDocument::Boolean(const std::string& requestId, const int expecte
     output.Names.clear();
     output.Kind = BodyKindFromShape(output.Shape);
     output.TopologyRevision = nextRevision;
-    output.Name = templateBody.Name + (outputs.size() > 1 ? " Result " + std::to_string(index + 1) : " Result");
+    output.Name = reuseTarget ? templateBody.Name : (templateBody.Name + (outputs.size() > 1 ? " Result " + std::to_string(index + 1) : " Result"));
     if (!reuseTarget) output.Label = myShapeTool->AddShape(output.Shape, false, false);
     outputIds.push_back(output.Id);
     outputBodies.push_back(output);

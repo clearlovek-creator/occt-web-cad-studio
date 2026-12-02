@@ -1039,7 +1039,7 @@ export default function CadDemo() {
         const isSelected = selectedBodyIdsRef.current.includes(presentation.bodyId);
         material.color.setHex(isSelected ? selectionColor : baseColor);
         material.emissive.setHex(isSelected ? selectionEmissive : 0x000000);
-        const opacity = Math.max(0.05, Math.min(1, Number(metadata?.opacity ?? 1)));
+        const opacity = Math.max(0.05, Math.min(1, Number(metadata?.opacity ?? 0.2)));
         material.transparent = opacity < 0.999;
         material.opacity = opacity;
         material.depthWrite = opacity >= 0.999;
@@ -1078,9 +1078,9 @@ export default function CadDemo() {
           roughness: 0.72,
           metalness: 0.02,
           side: THREE.DoubleSide,
-          transparent: Number(metadata?.opacity ?? 1) < 0.999,
-          opacity: Math.max(0.05, Math.min(1, Number(metadata?.opacity ?? 1))),
-          depthWrite: Number(metadata?.opacity ?? 1) >= 0.999,
+          transparent: Number(metadata?.opacity ?? 0.2) < 0.999,
+          opacity: Math.max(0.05, Math.min(1, Number(metadata?.opacity ?? 0.2))),
+          depthWrite: Number(metadata?.opacity ?? 0.2) >= 0.999,
           polygonOffset: true,
           polygonOffsetFactor: 1,
           polygonOffsetUnits: 1,
@@ -3063,7 +3063,7 @@ export default function CadDemo() {
     if (activeOperation === "primitives") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="primitive" fixedKind={activeTool?.startsWith("primitive.")} initialPrimitive={activeTool?.startsWith("primitive.") ? activeTool.slice(10) as PrimitiveKind : "box"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
     if (activeOperation === "surfaces") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="surface" fixedKind={activeTool?.startsWith("surface.")} initialSurface={activeTool?.startsWith("surface.") ? activeTool.slice(8) as SurfaceKind : "rectangle"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
     if (activeOperation === "transform") return <AdvancedModelingPanel key={activeTool} mode="transform" initialTransform={activeTool?.startsWith("transform.") ? activeTool.slice(10) as TransformKind : "translate"} model={model ? { ...model, bodyId: selectedBodyId ?? model.bodyId, bodyName: model.bodyMetadata?.find((body) => body.bodyId === (selectedBodyId ?? model.bodyId))?.name } : null} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} />;
-    if (activeOperation === "boolean") return <AdvancedBooleanPanel key={activeTool} initialOperation={activeTool?.startsWith("boolean.") ? activeTool.slice(8) as BooleanKind : "cut"} model={model} onModel={handleDirectModel} />;
+    if (activeOperation === "boolean") return <AdvancedBooleanPanel key={activeTool} initialOperation={activeTool?.startsWith("boolean.") ? activeTool.slice(8) as BooleanKind : "cut"} model={model} onModel={handleDirectModel} selectedBodyIds={selectedBodyIds} />;
     if (activeOperation === "fillet") return (
       <section className="panel-section">
         <div className="section-heading compact"><div><span className="eyebrow">FEATURE</span><h2>边圆角</h2></div><span className="feature-badge amber">Fillet</span></div>

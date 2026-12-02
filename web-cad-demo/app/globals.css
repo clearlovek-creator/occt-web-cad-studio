@@ -156,6 +156,16 @@ button.tree-action:hover{background:#dbeaf6;outline:1px solid #b2d0e5}
 .body-role { display: flex; align-items: flex-start; gap: 6px; padding: 5px 2px; color: #d7e1ea; font-size: 12px; }
 .body-role small { display: block; overflow: hidden; color: #71869a; font: 10px/1.4 "Cascadia Mono", Consolas, monospace; text-overflow: ellipsis; white-space: nowrap; }
 .boolean-options { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.boolean-role-group { margin: 8px 0; padding: 7px; border: 1px solid var(--cad-border); border-radius: 5px; background: var(--cad-inset); }
+.boolean-role-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.boolean-role-header strong { color: var(--cad-text-2); font-size: 10px; }
+.boolean-role-header .secondary-action { margin: 0; padding: 0 10px; height: 25px; }
+.boolean-role-tags { display: flex; flex-wrap: wrap; gap: 4px; min-height: 22px; }
+.boolean-role-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 7px; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-surface-2); color: var(--cad-text); font-size: 9px; }
+.boolean-role-tag button { width: 16px; height: 16px; padding: 0; border: 0; border-radius: 2px; background: transparent; color: var(--cad-text-3); cursor: pointer; line-height: 1; }
+.boolean-role-tag button:hover { background: var(--cad-surface-3); color: #a52d2d; }
+.boolean-role-empty { color: var(--cad-text-3); font-size: 9px; }
+
 .boolean-feature-editor { margin-top: 8px; }
 .boolean-operation-field { display: grid; grid-template-columns: 54px 1fr; align-items: center; gap: 7px; color: #596670; font-size: 9px; }
 .boolean-edit-roles { margin: 8px 0; }
