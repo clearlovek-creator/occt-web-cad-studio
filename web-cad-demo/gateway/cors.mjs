@@ -25,6 +25,7 @@ export function corsHeaders(origin) {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, X-Request-Id, X-File-Name, X-Base-State-Token, X-Base-Revision, X-Cad-Task-Id, Accept, Authorization",
+    "Access-Control-Expose-Headers": "X-CAD-Mesh-Format, X-CAD-Mesh-Wire, X-CAD-Mesh-Chunk",
     "Vary": "Origin",
     "Cache-Control": "no-store",
     "Content-Type": "application/json; charset=utf-8",

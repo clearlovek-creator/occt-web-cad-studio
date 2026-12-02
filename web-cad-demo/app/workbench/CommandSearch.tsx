@@ -9,10 +9,11 @@ const commands = WORKBENCH_TABS.flatMap(tab => tab.groups.flatMap(group =>
   group.tools.map(tool => ({ ...tool, category: tab.label, group: group.label })),
 ));
 
-export function CommandSearch({ availability, onRun, onClose }: {
+export function CommandSearch({ availability, onRun, onClose, returnFocusTo }: {
   availability: (id: WorkbenchCommand) => { enabled: boolean; reason?: string };
   onRun: (id: WorkbenchCommand) => void;
   onClose: () => void;
+  returnFocusTo: HTMLElement | null;
 }) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(-1);
@@ -23,14 +24,14 @@ export function CommandSearch({ availability, onRun, onClose }: {
     return keywords.every(keyword => description.includes(keyword));
   }).map(command => ({ ...command, ...availability(command.id) }));
   const enabled = results.flatMap((row, index) => row.enabled ? [index] : []);
-  const active = enabled.includes(cursor) ? cursor : (enabled[0] ?? -1);
+  const active = enabled.includes(cursor) ? cursor : -1;
 
   function select(index: number) {
     const command = results[index];
     if (command?.enabled) onRun(command.id);
   }
 
-  return <WorkbenchDialog title="查找命令" onCancel={onClose} className="command-search-dialog">
+  return <WorkbenchDialog title="查找命令" onCancel={onClose} returnFocusTo={returnFocusTo} className="command-search-dialog">
     <div className="command-search-input">
       <StudioIcon name="search" size={19} />
       <input data-initial-focus role="combobox" aria-label="命令名称或 ID" autoComplete="off"
@@ -40,12 +41,14 @@ export function CommandSearch({ availability, onRun, onClose }: {
         onChange={event => { setQuery(event.target.value); setCursor(-1); }}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing) return;
-          if (event.key === "Enter") { event.preventDefault(); select(active); return; }
+          if (event.key === "Enter") { event.preventDefault(); select(active < 0 ? enabled[0] : active); return; }
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           event.preventDefault();
           if (!enabled.length) return;
           const step = event.key === "ArrowDown" ? 1 : -1;
-          const next = enabled[(enabled.indexOf(active) + step + enabled.length) % enabled.length];
+          const index = active < 0 ? (step > 0 ? 0 : enabled.length - 1)
+            : (enabled.indexOf(active) + step + enabled.length) % enabled.length;
+          const next = enabled[index];
           setCursor(next);
           document.getElementById(`${listId}-${next}`)?.scrollIntoView({ block: "nearest" });
         }} />

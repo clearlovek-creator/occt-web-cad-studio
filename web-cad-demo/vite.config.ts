@@ -51,7 +51,13 @@ export default defineConfig(async () => {
   })] : [];
 
   return {
-    server: { strictPort: true, ...(isCodexSeatbeltSandbox ? { watch: { useFsEvents: false, usePolling: true } } : {}) },
+    server: {
+      strictPort: true,
+      watch: {
+        ignored: ["**/.artifacts/**", "**/.releases/**", "**/.backend-releases/**", "**/.data/**"],
+        ...(isCodexSeatbeltSandbox ? { useFsEvents: false, usePolling: true } : {}),
+      },
+    },
     plugins: [
       vinext(),
       ...hostingPlugins,

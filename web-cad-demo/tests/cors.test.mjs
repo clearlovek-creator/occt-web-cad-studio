@@ -14,3 +14,8 @@ test("accepts localhost aliases on the configured development port", () => {
 test("declares DELETE for Provider removal preflight", () => {
   assert.match(corsHeaders("http://localhost:3000")["Access-Control-Allow-Methods"], /\bDELETE\b/);
 });
+
+test("exposes the exact wire metadata the browser validates before rendering", () => {
+  const exposed = corsHeaders("http://localhost:3000")["Access-Control-Expose-Headers"].split(/,\s*/);
+  assert.deepEqual(exposed, ["X-CAD-Mesh-Format", "X-CAD-Mesh-Wire", "X-CAD-Mesh-Chunk"]);
+});
