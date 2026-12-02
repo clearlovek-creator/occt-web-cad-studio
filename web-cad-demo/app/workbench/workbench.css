@@ -395,11 +395,6 @@ html, body { background: var(--cad-bg); color: var(--cad-text); font: 12px "Sego
 .mesh-file-result { padding: 8px; background: var(--cad-surface-2); border: 1px solid var(--cad-border); font-size: 12px; overflow-wrap: anywhere; }
 .tree-more { flex-shrink: 0; width: 24px; height: 28px; border: 0; background: transparent; color: var(--cad-text-3); cursor: pointer; border-radius: 2px; font-size: 17px; }
 .tree-more:hover { color: var(--cad-accent); background: #d3e4f4; }
-.tree-context-menu { position: fixed; z-index: 1000; min-width: 180px; max-width: min(340px, calc(100vw - 8px)); max-height: calc(100dvh - 8px); overflow: auto; padding: 4px; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-surface); color: var(--cad-text); box-shadow: 0 4px 12px #202c3a26; }
-.tree-context-menu button { display: block; width: 100%; min-height: 32px; padding: 6px 10px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font-size: 12px; border-radius: 2px; }
-.tree-context-menu button:hover:not(:disabled), .tree-context-menu button:focus-visible { background: #dceafb; }
-.tree-context-menu button.danger { color: var(--cad-danger); }
-.tree-context-menu button small { display: block; margin-top: 2px; font-size: 10px; }
 .cad-shell .feature-tree { background: var(--cad-surface); border: 0; }
 .cad-shell .feature-tree li { display: block; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent; }
 .cad-shell .feature-tree ul[role="group"] { border-top: 0; background: transparent; }
@@ -656,7 +651,6 @@ html, body { background: var(--cad-bg); color: var(--cad-text); font: 12px "Sego
 .selection-readout { min-width: 0; padding: 6px 8px; top: 8px; left: 8px; background: #f8f9fbd9; border: 1px solid var(--cad-border); border-radius: 2px; box-shadow: none; }
 .selection-readout span { font-size: 10px; }
 .viewport-hint { left: 8px; right: auto; bottom: 8px; transform: none; border: 0; background: #f8f9fbbd; border-radius: 2px; color: var(--cad-text-3); font-size: 10px; }
-.viewport-context-menu { background: var(--cad-surface); border-color: var(--cad-border); border-radius: 2px; box-shadow: 0 4px 12px #202c3a26; backdrop-filter: none; }
 .cad-shell .operation-window { width: min(420px, calc(100% - 24px)); top: 12px; right: 12px; max-height: calc(100% - 24px); overflow: clip; border: 1px solid #9baec1; border-radius: 3px; background: var(--cad-surface); box-shadow: 0 4px 16px #202c3a26; }
 .cad-shell .operation-window-header { position: sticky; top: 0; z-index: 1; min-height: 44px; padding: 6px 8px 6px 12px; background: var(--cad-surface-2); border-bottom: 1px solid var(--cad-border); color: var(--cad-text); }
 .cad-shell .operation-window-body { position: relative; isolation: isolate; }

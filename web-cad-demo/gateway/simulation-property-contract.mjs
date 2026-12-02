@@ -73,7 +73,10 @@ export function validateSolverProperty(mode,instance){
   const contract=solverPropertyContract(mode,{key:instance.typeKey});
   for(const rule of contract.fields){
     const value=instance.value?.[rule.key];
-    const legal=rule.type==='bool'?typeof value==='boolean':rule.type==='enum'?rule.options.includes(value):
+    const legal=rule.type==='bool'?typeof value==='boolean':
+      rule.type==='enum'?rule.options.includes(value):
+      rule.type==='expression'?typeof value==='string':
+      rule.type==='vector3'?Array.isArray(value)&&value.length===3&&value.every(component=>Number.isFinite(component)):
       typeof value==='number'&&Number.isFinite(value)&&(rule.type!=='int'||Number.isSafeInteger(value))&&
       !(value<rule.minimum||value>rule.maximum||value<=rule.exclusiveMinimum);
     if(!legal)throw bad(instance.name+' 的 '+rule.key+' 不符合当前求解器的类型或取值范围。','value.'+rule.key);

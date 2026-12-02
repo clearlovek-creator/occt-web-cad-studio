@@ -64,7 +64,7 @@ test(`hfem3d ${useCustom?'custom':'built-in'} mode and MCP on real square coax C
     const described=await invoke('simulation__describe',{});
     assert.equal(described.mode.id,useCustom?saved.id:hf.id);
     assert.equal(described.mode.version,1);
-    assert.equal(described.capabilities.adaptiveMesh,false);
+    assert.equal(described.capabilities.adaptiveMesh,true);
     assert.deepEqual(described.templateIssues,[]);
     const outer=await f.cad("primitive.box",{width:4,depth:4,height:10});
     const inner=await f.cad("primitive.box",{width:1,depth:1,height:12,x:1.5,y:1.5,z:-1});
@@ -79,7 +79,8 @@ test(`hfem3d ${useCustom?'custom':'built-in'} mode and MCP on real square coax C
     const types=new Map((await typeList()).types.map(type=>[type.key,type.typeId]));
     const add=(key,name,value,targets={})=>f.cad("property.instance.create",{typeId:types.get("hfem3d."+key),name,value,...targets});
     await add("analysis","Setup",{frequency_hz:4.951e9,default_boundary:"pec"});
-    await add("body","Air",{epsilon_r:1,mu_r:1,loss_tangent:0,conductivity:0,solve_inside:true,is_pec:false},{target:{kind:"body",bodyId:cut.bodyId}});
+    await f.cad("material.set",{name:"Air",category:"dielectric",relativePermittivity:1,relativePermeability:1,lossTangent:0,conductivity:0});
+    await f.cad("body.update",{material:"Air"},{bodyId:cut.bodyId});
     for(const [i,{z,...face}] of endFaces.entries())await add("wave_port","P"+(i+1),{num_modes:1},{targets:[face]});
     const submitted=await f.post("/documents/default/mesh/jobs",{background:true,repairMode:"conservative",maxSize:0.75,qualityThreshold:.12});
     assert.equal(submitted.status,202,JSON.stringify(submitted));

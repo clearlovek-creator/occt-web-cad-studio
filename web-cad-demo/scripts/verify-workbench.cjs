@@ -92,7 +92,7 @@ async function assertModelVisible() {
       await input.fill('project.workspaces');
       const match = dialog.getByRole('option');
       assert.equal(await match.count(), 1);
-      assert.equal(await match.getAttribute('aria-selected'), 'true');
+      assert.equal(await input.getAttribute('aria-activedescendant'), null);
       await input.press('Enter');
       await page.getByTestId('workspace-manager').waitFor();
       await close();
@@ -767,14 +767,29 @@ async function assertModelVisible() {
     await check('two real browser tabs reject stale instance edits, retain drafts and reload explicitly', async()=>{
       const other=await browser.newPage({viewport:{width:1440,height:960}});
       await routeGeometryApi(other,api);
+      const expectProtectedDraft=async(panel,text)=>{
+        const notice=panel.getByRole('alert').filter({hasText:text});
+        if(!await notice.isVisible()){
+          try{await panel.getByRole('button',{name:'保存实例',exact:true}).click({timeout:2000});}
+          catch(error){if(!await notice.isVisible())throw error;}
+        }
+        await notice.waitFor();
+      };
       try{
         await project.getByRole('button',{name:/Port1 face/}).dblclick();
         const editor=page.getByTestId('property-schema-panel');await editor.getByLabel('频率',{exact:true}).waitFor();
         const original=await editor.getByLabel('频率',{exact:true}).inputValue();await editor.getByLabel('频率',{exact:true}).fill('44');
         await other.goto(process.env.WORKBENCH_URL || 'http://localhost:3000/',{waitUntil:'networkidle'});
         await other.getByTestId('project-tree').getByRole('button',{name:/Port1 face/}).dblclick();
-        const second=other.getByTestId('property-schema-panel');await second.getByLabel('频率',{exact:true}).fill('55');await second.getByRole('button',{name:'保存实例',exact:true}).click();await second.getByText('实例已保存，工程树已同步。').waitFor();
-        const staleSave=editor.getByRole('button',{name:'保存实例',exact:true});if(await staleSave.isEnabled())await staleSave.click();await editor.getByRole('alert').filter({hasText:'草稿已保留'}).waitFor();
+        const second=other.getByTestId('property-schema-panel');
+        await second.getByRole('button',{name:'重新载入最新实例（放弃草稿）',exact:true}).click();
+        await second.getByRole('status').filter({hasText:'已重新载入最新实例'}).waitFor();
+        const secondFrequency=second.getByLabel('频率',{exact:true});
+        assert.equal(await secondFrequency.inputValue(),original);
+        await secondFrequency.fill('55');
+        await second.getByRole('button',{name:'保存实例',exact:true}).click();
+        await second.getByText('实例已保存，工程树已同步。').waitFor();
+        await expectProtectedDraft(editor,'草稿已保留');
         assert.equal(await editor.getByLabel('频率',{exact:true}).inputValue(),'44');assert.equal((await command('property.instance.list')).instances.find(i=>i.instanceId===port.instance.instanceId).value.frequency,55);
         await page.screenshot({path:path.join(screenshots,'property-edit-conflict.png'),fullPage:true});
         await editor.getByRole('button',{name:'重新载入最新实例（放弃草稿）',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[aria-label="频率"]').value==='55');
@@ -785,7 +800,7 @@ async function assertModelVisible() {
         await page.reload({waitUntil:'networkidle'});await project.getByRole('button',{name:/待删除草稿 face/}).dblclick();
         const deletedEditor=page.getByTestId('property-schema-panel');await deletedEditor.getByLabel('频率',{exact:true}).fill('99');
         await command('property.instance.delete',{}, {instanceId:disposable.instance.instanceId});
-        const deletedSave=deletedEditor.getByRole('button',{name:'保存实例',exact:true});if(await deletedSave.isEnabled())await deletedSave.click();await deletedEditor.getByRole('alert').filter({hasText:'此实例已被删除'}).waitFor();
+        await expectProtectedDraft(deletedEditor,'此实例已被删除');
         assert.equal(await deletedEditor.getByLabel('频率',{exact:true}).inputValue(),'99','Deleting a record elsewhere must retain its visible draft');assert.equal(await deletedEditor.getByRole('button',{name:'创建实例',exact:true}).count(),0);assert.equal(await deletedEditor.getByRole('button',{name:'保存实例',exact:true}).isDisabled(),true);await close();
       }finally{await other.close();}
     });

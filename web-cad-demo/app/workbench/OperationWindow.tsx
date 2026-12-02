@@ -29,11 +29,14 @@ export function OperationWindow({
     const panel = panelRef.current;
     if (!panel || panel.closest("[hidden]")) return;
     const trigger = document.activeElement;
-    if (!panel.contains(trigger)) panel.focus({ preventScroll: true });
+    if (!panel.contains(trigger)) {
+      panel.focus({ preventScroll: true });
+      if (docked) panel.querySelector("header")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
     return () => {
-      if (panel.contains(document.activeElement) && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
+      if (panel.contains(document.activeElement) && trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: !docked });
     };
-  }, []);
+  }, [docked]);
 
   useEffect(() => {
     if (docked) return;
@@ -57,6 +60,7 @@ export function OperationWindow({
     const panel = event.currentTarget.parentElement;
     const workspace = panel?.parentElement;
     if (!panel || !workspace) return;
+    event.preventDefault();
     const panelRect = panel.getBoundingClientRect();
     const workspaceRect = workspace.getBoundingClientRect();
     const baseLeft = panelRect.left - offset.x;
