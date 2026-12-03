@@ -6,7 +6,10 @@ import {fileURLToPath} from "node:url";
 import {writeAtomicRecord} from "./atomic-record-file.mjs";
 
 const MAX_RESULT=24*1024*1024;
-const TIMEOUT=15*60*1000;
+// Adaptive refinement re-solves the whole domain each pass (5 passes × +30%
+// growth ≈ 9× the single-solve cost), so fine meshes legitimately need tens of
+// minutes. 40 min covers adaptive + multi-frequency sweeps on mid-size models.
+const TIMEOUT=40*60*1000;
 const runner=fileURLToPath(new URL("../scripts/run-hfem3d.py",import.meta.url));
 const closed=()=>({ok:false,code:"HFEM3D_RUN_UNAVAILABLE",error:"当前服务未配置 hfem3d Python 运行环境。"});
 const stamp=()=>new Date().toISOString();
