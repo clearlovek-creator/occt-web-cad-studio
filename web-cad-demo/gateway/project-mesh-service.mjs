@@ -700,6 +700,7 @@ export class ProjectMeshService {
       job.state='complete';job.finishedAt=new Date().toISOString();this.commitCompletion(job);job.storageLease?.release();
       for(const other of this.jobs.values())if(other.documentId===job.documentId&&other!==job)other.visible=false;
       completed.payload.meshJob=this.descriptor(job,await this.safeLive(job.documentId));this.settle(job,completed);
+      this.retireSupersededMeshes(job);
     }
   }
   settle(job,result) {
@@ -758,7 +759,20 @@ export class ProjectMeshService {
     }finally{
       const exactChildren=[...job.client.children];let stopped=true;try{await(job.stopping||job.client.closeAndWait());}catch(error){stopped=false;job.stopUnconfirmed=true;job.stopChildren=exactChildren;job.stopError=error;}if(stopped)job.client=null;
     }
-    if(completed){if(job.stopUnconfirmed)return this.finishFailure(job,job.stopError);if(job.terminationReason)return this.finishTermination(job);await this.verifyCompletionBudget(job);if(job.terminationReason)return this.finishTermination(job);job.state='complete';job.discreteStage='complete';job.finishedAt=new Date().toISOString();this.commitCompletion(job);job.storageLease?.release();completed.payload.meshJob=this.descriptor(job,await this.safeLive(job.documentId));this.settle(job,completed);}
+    if(completed){if(job.stopUnconfirmed)return this.finishFailure(job,job.stopError);if(job.terminationReason)return this.finishTermination(job);await this.verifyCompletionBudget(job);if(job.terminationReason)return this.finishTermination(job);job.state='complete';job.discreteStage='complete';job.finishedAt=new Date().toISOString();this.commitCompletion(job);job.storageLease?.release();completed.payload.meshJob=this.descriptor(job,await this.safeLive(job.documentId));this.settle(job,completed);this.retireSupersededMeshes(job);}
+  }
+  /** Keep only the newest mesh per document: when a fresh mesh completes,
+   * older completed meshes of the same document are deleted automatically.
+   * Failures never affect the new result; each deletion is best-effort. */
+  retireSupersededMeshes(fresh){
+    if(fresh.kind!=='mesh')return;
+    const superseded=[...this.jobs.values()].filter(job=>job!==fresh&&job.documentId===fresh.documentId&&job.kind==='mesh'&&job.state==='complete'&&!job.deleting&&!job.discardingDerived
+      &&!this.optimizationSourcePins.has(job.jobId)&&job.recoveryAttempt?.state!=='checking'&&!isActiveMeshJob(job)&&!job.derivationPromise);
+    for(const job of superseded)void (async()=>{
+      job.deleting=true;
+      try{await this.qualityQueries.cancelJob(job.jobId);await this.artifacts.cancelJob(job.jobId);this.renderProofs.delete(job.jobId);const lease=await this.computeGate.acquire({kind:'catalog'});this.store.remove(job);this.jobs.delete(job.jobId);this.cleanupSources(job);this.removeOutput(job);lease.release();}
+      catch(error){job.deleting=false;console.error('[mesh] Superseded mesh cleanup deferred:',error.message);}
+    })();
   }
   async optimizePublishedCheckpoint(job){
     const command=await this.artifacts.execute({operation:'tetra-optimization-command',job,signal:job.controller.signal});

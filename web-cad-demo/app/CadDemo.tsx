@@ -469,9 +469,9 @@ export default function CadDemo() {
   const outputResizeRef = useRef<{ y: number; height: number } | null>(null);
   const propertySchema = usePropertySchema(model?.revision, controllerState.documentId);
   const selectedWavePort=wavePortSelection?.documentId===controllerState.documentId
-    ?propertySchema.instances.find(port=>port.instanceId===wavePortSelection.instanceId&&port.typeKey==='hfem3d.wave_port'&&port.state==='active'):undefined;
+    ?propertySchema.instances.find(port=>port.instanceId===wavePortSelection.instanceId&&['hfem3d.wave_port','hfem3d.lumped_port'].includes(port.typeKey)&&port.state==='active'):undefined;
   const selectPropertyInstance=useCallback((instance:PropertyInstance)=>{
-    setWavePortSelection(instance.typeKey==='hfem3d.wave_port'&&instance.state==='active'
+    setWavePortSelection(['hfem3d.wave_port','hfem3d.lumped_port'].includes(instance.typeKey)&&instance.state==='active'
       ?{documentId:modelingController.getSnapshot().documentId,instanceId:instance.instanceId}:null);
   },[]);
   const propertySchemaKey=useMemo(()=>JSON.stringify([propertySchema.types,propertySchema.instances]),[propertySchema.types,propertySchema.instances]);
