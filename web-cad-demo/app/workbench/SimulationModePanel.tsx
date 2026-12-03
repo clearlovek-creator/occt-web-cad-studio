@@ -33,7 +33,8 @@ export function SimulationModePanel({documentId,jobs,onTypes,onMesh}:{documentId
   const applicableJobs=jobs.filter(job=>job.documentId===documentId&&job.kind==="mesh"&&job.state==="complete"&&job.freshness?.status==="current");
   const currentJob=applicableJobs.find(job=>job.jobId===jobId)??applicableJobs[0];
   const analysisType=schema.types.find(type=>type.key==="hfem3d.analysis");
-  const frequency=schema.instances.find(item=>item.typeId===analysisType?.typeId&&item.state==="active")?.value.frequency_hz;
+  const analysisValue=schema.instances.find(item=>item.typeId===analysisType?.typeId&&item.state==="active")?.value;
+  const frequency=analysisValue?.frequency_ghz ?? (typeof analysisValue?.frequency_hz==="number"?analysisValue.frequency_hz/1e9:undefined);
   const switchMode=async(profile:Profile, baseline:PropertySchema, confirmed=false)=>{
     if(busy||!baseline.stateToken)return;
     setBusy(true);setNotice("");setError("");

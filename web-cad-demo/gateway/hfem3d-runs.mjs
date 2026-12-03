@@ -105,7 +105,7 @@ export class Hfem3dRuns {
     fs.mkdirSync(this.dir,{recursive:true});
     if(previous?.runId)writeAtomicRecord(this.receiptFile(documentId),[{...hfem3dRunSummary(previous),requestHash:previous.requestHash},
       ...this.receipts(documentId).filter(row=>row.runId!==previous.runId)].slice(0,MAX_RECEIPTS),{maxBytes:65536});
-    const job={runId:randomUUID(),documentId,jobId,baseStateToken,...(requestId?{requestId,requestHash}:{}),status:"running",settings,integrationLines,integrationLineInputs,startedAt:stamp(),completed:0,total:frequencies.length};
+    const job={runId:randomUUID(),documentId,jobId,baseStateToken,...(requestId?{requestId,requestHash}:{}),status:"running",settings,integrationLines,integrationLineInputs,startedAt:stamp(),completed:0,total:frequencies.length,log:[{at:stamp(),text:"求解已启动：python run-hfem3d.py spec.json --progress --verbose"}]};
     const work={job,child:null,stop:null};
     this.persist(job);this.last.set(documentId,job);this.active=work;
     work.done=this.execute(work,input,frequencies);
@@ -170,9 +170,10 @@ export class Hfem3dRuns {
       await Promise.all([fs.promises.writeFile(spec,JSON.stringify(input.spec)),fs.promises.writeFile(path.join(temp,"model.hfmesh"),input.mesh)]);
       if(work.stop)throw Error(work.stop.message);
       const env=this.env();
-      const child=work.child=spawn(this.python,["-B","-u",runner,spec,"--progress"],{cwd:temp,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
+      const child=work.child=spawn(this.python,["-B","-u",runner,spec,"--progress","--verbose"],{cwd:temp,env,windowsHide:true,stdio:["ignore","pipe","pipe"]});
       timer=setTimeout(()=>work.stopProcess("failed","求解超过 15 分钟，进程已停止。"),TIMEOUT);timer.unref?.();
       let chunks=[],length=0,lastError="",stderrPending="",spawnError;
+      const MAX_LOG_LINES=400;
       child.stdout.on("data",chunk=>{
         length+=chunk.length;
         if(length>MAX_RESULT){chunks=[];work.stopProcess("failed","求解输出超过结果容量。");}else chunks.push(chunk);
@@ -182,7 +183,11 @@ export class Hfem3dRuns {
         for(const line of lines){
           const event=/^HFEM3D_PROGRESS (\d+)$/.exec(line),point=event?Number(event[1]):0;
           if(point>job.completed&&point<=job.total)job.completed=point;
-          else if(!event&&line.trim())lastError=line.trim().slice(0,800);
+          else if(!event&&line.trim()){
+            lastError=line.trim().slice(0,800);
+            // Bounded process log: adaptive passes, port solves, warnings.
+            job.log=[...(job.log||[]),{at:stamp(),text:line.trim().slice(0,400)}].slice(-MAX_LOG_LINES);
+          }
         }
       });
       const code=await new Promise(resolve=>{child.once("error",error=>{spawnError=error;});child.once("close",resolve);});
@@ -191,8 +196,10 @@ export class Hfem3dRuns {
       if(code!==0)throw Error(lastError||stderrPending||"hfem3d 求解失败。");
       job.result=checkedResult(Buffer.concat(chunks).toString("utf8"),frequencies);
       job.completed=job.total;job.status="complete";
+      job.log=[...(job.log||[]),{at:stamp(),text:`求解完成：${job.total} 个频点。`}]
     }catch(error){
       job.status=work.stop?.status??"failed";job.error=work.stop?.message??error.message;
+      job.log=[...(job.log||[]),{at:stamp(),text:"求解失败："+job.error}];
     }finally{
       clearTimeout(timer);job.finishedAt=stamp();
       if(temp){

@@ -631,6 +631,17 @@ html, body { background: var(--cad-bg); color: var(--cad-text); font: 12px "Sego
 .pi-agent-details[open] > .pi-agent-message-content { margin-top: 8px; max-height: 320px; overflow: auto; }
 .pi-agent-detail-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; color: var(--cad-text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
 .pi-agent-acknowledge { display: flex; margin-top: 6px; }
+.simulation-result-panel .sim-result-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 8px 0; }
+.simulation-result-panel .sim-result-summary p { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 8px 10px; border: 1px solid var(--cad-border); border-radius: 4px; background: var(--cad-inset); }
+.simulation-result-panel .sim-result-summary strong { font-size: 11px; color: var(--cad-text-2); font-weight: 500; }
+.simulation-result-panel .sim-status-complete { color: #2a9d4a; }
+.simulation-result-panel .sim-status-failed, .simulation-result-panel .sim-status-interrupted, .simulation-result-panel .sim-status-cancelled { color: #d64545; }
+.simulation-result-panel .sim-status-running { color: #d9822b; }
+.simulation-result-panel h3 { margin: 14px 0 6px; font-size: 13px; }
+.simulation-result-panel .sim-log-list { list-style: none; margin: 0; padding: 8px 10px; border: 1px solid var(--cad-border); border-radius: 4px; background: var(--cad-inset); max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.simulation-result-panel .sim-log-list li { display: flex; gap: 8px; font-size: 12px; align-items: baseline; }
+.simulation-result-panel .sim-log-list small { color: var(--cad-text-2); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.simulation-result-panel .sim-log-list span { word-break: break-all; }
 .pi-agent-acknowledge > button { padding: 6px 10px; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-inset); color: var(--cad-text); cursor: pointer; font-size: 12px; }
 .pi-agent-acknowledge > button:hover:not(:disabled) { border-color: var(--cad-accent, #4a9); }
 .pi-agent-detail-pages > span { flex: 1 0 100%; }

@@ -45,6 +45,7 @@ import { afterWorkbenchContextPress, useWorkbenchPopover, WorkbenchContextMenu }
 import { focusedWorkbenchControl, WorkbenchDialog } from "./workbench/WorkbenchDialog";
 import { StudioIcon } from "./workbench/StudioIcon";
 import { SimulationModePanel } from "./workbench/SimulationModePanel";
+import { SimulationResultPanel } from "./workbench/SimulationResultPanel";
 import { CommandDock, defaultStudioPanels, studioPanels, type SelectionDetails, type StudioPanel } from "./workbench/StudioPanels";
 import { PiModelingAgentPanel } from "./PiModelingAgentPanel";
 import { MeasurementPanel } from "./MeasurementPanel";
@@ -78,7 +79,7 @@ import type { ModelingCommandInput, ModelingCommandResponse } from "./modeling/c
 
 type SelectionMode = "body" | "face" | "edge";
 type StandardView = "iso" | "top" | "front" | "right" | "back";
-type OperationKind = "primitives" | "surfaces" | "transform" | "boolean" | "agent" | "agentSettings" | "mesh" | "simulation" | "pattern" | "patternCircular" | "patternRectangular" | "patternMirror" | "revolve" | "shapeCheck" | "measure" | "fillet" | "chamfer" | "draft" | "offsetFeature" | "exchange" | "properties" | "propertyTypes" | "history" | "projectData" | "capabilities" | "bodyAppearance" | "generated" | "workspace" | "sources" | "backups";
+type OperationKind = "primitives" | "surfaces" | "transform" | "boolean" | "agent" | "agentSettings" | "mesh" | "simulation" | "simulationResult" | "pattern" | "patternCircular" | "patternRectangular" | "patternMirror" | "revolve" | "shapeCheck" | "measure" | "fillet" | "chamfer" | "draft" | "offsetFeature" | "exchange" | "properties" | "propertyTypes" | "history" | "projectData" | "capabilities" | "bodyAppearance" | "generated" | "workspace" | "sources" | "backups";
 
 const OPERATION_META: Record<OperationKind, { title: string; subtitle: string }> = {
   backups:{title:'工程备份管理',subtitle:'独立备份目录 · 原始版本下载 · 文件维护'},
@@ -95,6 +96,7 @@ const OPERATION_META: Record<OperationKind, { title: string; subtitle: string }>
   agentSettings: { title: "大模型设置", subtitle: "OpenAI 兼容 Provider · 连接测试 · API Key 管理" },
   mesh: { title: "网格工具", subtitle: "脏几何修复 · 表面交叉处理 · 四面体质量分析" },
   simulation: { title: "仿真管理", subtitle: "求解器接入与运行状态" },
+  simulationResult: { title: "仿真结果", subtitle: "求解日志与 S 参数输出" },
   pattern: { title: "线性阵列", subtitle: "沿方向复制当前 Body" },
   patternCircular: { title: "环形阵列", subtitle: "绕轴复制当前 Body" },
   patternRectangular: { title: "矩形阵列", subtitle: "沿两条方向复制当前 Body" },
@@ -3020,6 +3022,7 @@ export default function CadDemo() {
     if (activeOperation === "mesh") return <MeshWorkbenchPanel documentId={controllerState.documentId} geometry={model} revision={model?.revision ?? null} selectedBodyId={selectedBodyId || model?.bodyId || null} selectedFaceId={selectionMode === "face" && selectedId?.startsWith("face-") ? selectedId : null} latestResult={meshResults.at(-1)} onMeshResult={handleMeshResult} tasks={meshTasks} qualitySelection={qualitySelection} onLocateQuality={handleLocateQuality} onLocateCadFace={source=>void locateMeshSourceFace(source)} preparationPreviewId={preparationDisplay?.meshJob.jobId||null} onPreparationPreview={handlePreparationPreview} onLocateDiagnostic={target=>void locateDiagnostic(target)} />;
     if (activeOperation === "simulation") return <SimulationModePanel key={controllerState.documentId} documentId={controllerState.documentId} jobs={meshTasks.jobs}
       onTypes={()=>{setPropertyTypeId(undefined);setActiveOperation("propertyTypes");}} onMesh={()=>setActiveOperation("mesh")}/>;
+    if (activeOperation === "simulationResult") return <SimulationResultPanel key={controllerState.documentId} documentId={controllerState.documentId} onError={setError} />;
     if (activeOperation === "agent") return <PiModelingAgentPanel revision={model?.revision ?? null} selection={selectedId && (selectedBodyId || model?.bodyId) ? { kind: selectionMode, bodyId: selectedBodyId || model?.bodyId || "", topologyId: selectionMode === "body" ? undefined : selectedId } : null} onCommitted={(result) => handleDirectModel(result as ModelData)} />;
     if (activeOperation === "primitives") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="primitive" fixedKind={activeTool?.startsWith("primitive.")} initialPrimitive={activeTool?.startsWith("primitive.") ? activeTool.slice(10) as PrimitiveKind : "box"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
     if (activeOperation === "surfaces") return <AdvancedModelingPanel key={`${activeTool}:${parameterDraft?.version}`} initialParameters={parameterDraft?.kind === dragPrimitive ? parameterDraft.parameters : {coordinateSystemId:constructionId,coordinatePlane:constructionPlane}} mode="surface" fixedKind={activeTool?.startsWith("surface.")} initialSurface={activeTool?.startsWith("surface.") ? activeTool.slice(8) as SurfaceKind : "rectangle"} model={model} onModel={handleDirectModel} onProjectRevision={handleProjectRevision} onDraftChange={rememberParameterInput} onSwitchToDrag={() => changeModelingMethod(true)} />;
@@ -3235,7 +3238,7 @@ export default function CadDemo() {
             onEditType={(typeId) => { setPropertyTypeId(typeId); setActiveOperation("propertyTypes"); }}
             onEditInstance={(typeId, instanceId) => { setInstanceTypeId(typeId); setPropertyInstanceId(instanceId); setActiveOperation("properties"); }}
             onSelectInstance={selectPropertyInstance}
-            onOpenMesh={() => setActiveOperation("mesh")} onOpenSimulation={() => setActiveOperation("simulation")}
+            onOpenMesh={() => setActiveOperation("mesh")} onOpenSimulation={() => setActiveOperation("simulation")} onOpenSimulationResult={() => setActiveOperation("simulationResult")}
             onSelectTarget={selectTargetFromProperty} onSelectTargets={targets=>void selectTargetsFromProperty(targets)} onError={setError} query={treeQuery} onQuery={setTreeQuery} onHide={() => hidePanelFromHeader("tree")} geometry={
               <FeatureTree query={treeQuery} features={model?.features ?? []} bodies={(model?.bodyMetadata || []).map((body) => ({ ...body, topologyRevision: body.topologyRevision || 0 }))}
               activeBodyId={model?.activeBodyId || model?.bodyId || null} selectedBodyId={selectedBodyId} selectedBodyIds={selectedBodyIds}

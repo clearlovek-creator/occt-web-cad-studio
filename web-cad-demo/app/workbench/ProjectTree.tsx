@@ -35,7 +35,7 @@ function Branch({ label, actions, children, icon, onEdit, searching = false, hid
     </button></ContextActions>{open && children && <ul role="group" className="managed-tree-branch">{children}</ul>}</li>;
 }
 
-export function ProjectTree({ projectName, variables, materials, coordinates, types, instances, stateToken, simulationMode, features = [], bodies = [], busy, error, onEditData, onDeleteData, onEditType, onEditInstance, onSelectTarget, onSelectTargets, onSelectInstance, onError, query, onQuery, onHide, geometry, onOpenMesh, onOpenSimulation }: {
+export function ProjectTree({ projectName, variables, materials, coordinates, types, instances, stateToken, simulationMode, features = [], bodies = [], busy, error, onEditData, onDeleteData, onEditType, onEditInstance, onSelectTarget, onSelectTargets, onSelectInstance, onError, query, onQuery, onHide, geometry, onOpenMesh, onOpenSimulation, onOpenSimulationResult }: {
   variables: ScalarVariableData[]; materials: MaterialData[]; coordinates: CoordinateSystemData[]; types: PropertyType[]; instances: PropertyInstance[]; busy: boolean; error?: string | null;
   features?: FeatureData[]; bodies?: { bodyId: string; name: string; material: string }[];
   projectName?: string;
@@ -55,6 +55,7 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
   geometry: ReactNode;
   onOpenMesh: () => void;
   onOpenSimulation: () => void;
+  onOpenSimulationResult: () => void;
 }) {
   const [expanded, setExpanded] = useState(true);
   const search = query.trim().toLocaleLowerCase();
@@ -142,6 +143,7 @@ export function ProjectTree({ projectName, variables, materials, coordinates, ty
         </li>
         <Branch label="仿真管理" icon="settings" searching={Boolean(search)} initiallyExpanded={false} actions={[{ label: "查看求解器状态", run: onOpenSimulation }]}>
           <li role="treeitem" aria-selected={false} hidden={!matches("仿真", "求解器", simulationMode?.name??"通用模式")}><button type="button" className="managed-tree-label managed-record" onClick={onOpenSimulation}><StudioIcon name="settings" size={14} /><span><strong>{simulationMode?"工程模式":"求解器状态"}</strong><small>{simulationMode?.name??"通用模式 · 未接入"}</small></span></button></li>
+          {simulationMode?.solver==="hfem3d" && <li role="treeitem" aria-selected={false} hidden={!matches("仿真结果", "求解日志", "S 参数")}><button type="button" className="managed-tree-label managed-record" onClick={onOpenSimulationResult}><StudioIcon name="tag" size={14} /><span><strong>仿真结果</strong><small>求解日志 · 自适应过程 · S 参数</small></span></button></li>}
         </Branch>
       </ul>}
     </li></ul>{references && <section className="tree-references" aria-label="引用信息"><div><strong>{references.name} · 引用</strong><button aria-label="关闭引用信息" onClick={() => setReferences(null)}>×</button></div>{references.entries.length ? <ul>{references.entries.map((entry) => <li key={entry}>{entry}</li>)}</ul> : <p>当前工程数据中没有发现引用。删除时仍由几何服务检查依赖关系。</p>}</section>}{error && <p className="tree-error" role="alert">{error}</p>}

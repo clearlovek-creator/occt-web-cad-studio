@@ -7,7 +7,7 @@ import { startBackupDownload } from "../modeling/backup-download-action";
 
 type Result={frequencies_hz:number[];channelCount:number;s_magnitude:number[][]|number[][][];s_real:unknown;s_imag:unknown;ports:string[];far_field_kind?:string;far_field_theta_axis_deg?:number[];far_field_phi_axis_deg?:number[];far_field_gain_dbi?:number[][];far_field_rcs_dbsm?:number[][];far_field_re?:number[][][];far_field_imag?:number[][][]};
 type Run={runId:string;jobId:string;baseStateToken:string;status:"running"|"cancelling"|"complete"|"failed"|"cancelled"|"interrupted";settings?:SweepSettings;completed:number;total:number;result?:Result;error?:string;persistenceWarning?:string};
-const ghz=(hz:number)=>String(Number((hz/1e9).toPrecision(12)));
+const ghz=(ghzValue:number)=>String(Number(ghzValue.toPrecision(12)));
 
 function FarFieldGrid({ result }: { result: Result }) {
   const theta = result.far_field_theta_axis_deg || [];
@@ -105,7 +105,7 @@ export function Hfem3dRunControls({documentId,jobId,baseStateToken,frequency,dis
         </select></label></div>
         <p>当前显示 S{row+1},{col+1}</p>
         <table className="hfem3d-result-table"><thead><tr><th>频率 (GHz)</th><th>|S|</th><th>dB</th></tr></thead><tbody>
-          {result.frequencies_hz.map((f,i)=>{const value=series[i]?.[row]?.[col];return <tr key={f}><td>{ghz(f)}</td><td>{value?.toPrecision(6)??"—"}</td><td>{value===0?"−∞":value?(20*Math.log10(value)).toFixed(3):"—"}</td></tr>;})}
+          {result.frequencies_hz.map((f,i)=>{const value=series[i]?.[row]?.[col];return <tr key={f}><td>{ghz(f/1e9)}</td><td>{value?.toPrecision(6)??"—"}</td><td>{value===0?"−∞":value?(20*Math.log10(value)).toFixed(3):"—"}</td></tr>;})}
         </tbody></table>
         <button type="button" onClick={()=>startBackupDownload(new Blob([JSON.stringify(result,null,2)],{type:"application/json"}),"hfem3d-result.json")}>下载 S 参数 JSON</button>
       </>}

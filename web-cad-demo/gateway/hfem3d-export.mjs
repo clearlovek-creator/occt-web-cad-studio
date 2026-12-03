@@ -133,27 +133,40 @@ export function buildHfem3dInput(bytes, mapping, schema, view) {
   }
   const values=(key)=>items.get(key)||[];
   const numeric=(item,key,condition)=>{const v=item.value?.[key];if(typeof v!=="number"||!Number.isFinite(v)||!condition(v))fail(item.name+" 的 "+key+" 缺失或无效。");return v;};
+  /** GHz field with Hz-era migration: instances saved before the GHz switch
+   * keep their old *_hz keys; read them and convert once. Returns Hz. */
+  const giga=(item,key,condition)=>{
+    const ghz=item.value?.[key+"_ghz"],legacy=item.value?.[key+"_hz"];
+    const hz=typeof ghz==="number"?ghz*1e9:typeof legacy==="number"?legacy:NaN;
+    if(!Number.isFinite(hz)||!condition(hz))fail(item.name+" 的 "+key+"_ghz 缺失或无效。");
+    return hz;
+  };
   const bool=(item,key)=>{const v=item.value?.[key];if(typeof v!=="boolean")fail(item.name+" 的 "+key+" 缺失或无效。");return v;};
   const positive=v=>v>0,nonnegative=v=>v>=0,any=()=>true;
   const analyses=values("analysis");
   if(analyses.length!==1)fail("请在工程属性中创建且只创建一个「高频求解设置」实例。");
-  const spec={frequency_hz:numeric(analyses[0],"frequency_hz",positive),mesh:"model.hfmesh",
+  const spec={frequency_hz:giga(analyses[0],"frequency",positive),mesh:"model.hfmesh",
     default_boundary:analyses[0].value.default_boundary,materials:{},bodies:[],boundaries:[],ports:[],periodic_pairs:[]};
   if(!["pec","pmc","radiation"].includes(spec.default_boundary))fail("请选择有效的默认外边界。");
   const sweepKind=analyses[0].value.sweep_kind||"single";
   if(sweepKind==="single"){
-    spec.frequency_hz=numeric(analyses[0],"frequency_hz",positive);
+    spec.frequency_hz=giga(analyses[0],"frequency",positive);
   }else{
     const makeSweep=()=>{
       if(sweepKind==="linear"||sweepKind==="log"){
-        const start=numeric(analyses[0],"sweep_start_hz",positive),stop=numeric(analyses[0],"sweep_stop_hz",positive),pts=numeric(analyses[0],"sweep_points",v=>Number.isSafeInteger(v)&&v>=2&&v<=201);
+        const start=giga(analyses[0],"sweep_start",positive),stop=giga(analyses[0],"sweep_stop",positive),pts=numeric(analyses[0],"sweep_points",v=>Number.isSafeInteger(v)&&v>=2&&v<=201);
         if(start>=stop)fail("扫频起始频率须小于终止频率。");
         return {kind:sweepKind,startHz:start,stopHz:stop,points:pts};
       }
       if(sweepKind==="list"){
-        const raw=String(analyses[0].value.sweep_values_hz||"").trim();
-        const values=raw.split(/[,，\s]+/).filter(Boolean).map(Number);
-        if(!values.length||values.some(v=>!Number.isFinite(v)||v<=0))fail("自定义频点列表须为非空的正频率，逗号分隔。");
+        // GHz list first; fall back to a legacy Hz-era list value.
+        const rawGhz=String(analyses[0].value.sweep_values_ghz??"").trim();
+        const legacyHz=String(analyses[0].value.sweep_values_hz??"").trim();
+        const useGhz=rawGhz.length>0;
+        const raw=useGhz?rawGhz:legacyHz;
+        const scale=useGhz?1e9:1;
+        const values=raw.split(/[,，\s]+/).filter(Boolean).map(Number).map(v=>v*scale);
+        if(!values.length||values.some(v=>!Number.isFinite(v)||v<=0))fail("自定义频点列表须为非空的正频率（GHz），逗号分隔。");
         return {kind:"list",valuesHz:values};
       }
       return {kind:"single"};
@@ -162,7 +175,7 @@ export function buildHfem3dInput(bytes, mapping, schema, view) {
   }
   if(analyses[0].value.adaptive_enabled){
     spec.analysis={type:"s_parameters",adaptive:{
-      frequency_hz:numeric(analyses[0],"frequency_hz",positive),
+      frequency_hz:giga(analyses[0],"frequency",positive),
       max_delta_s:numeric(analyses[0],"adaptive_max_delta_s",nonnegative),
       maximum_passes:numeric(analyses[0],"adaptive_maximum_passes",v=>Number.isSafeInteger(v)&&v>0),
       percent_refinement:numeric(analyses[0],"adaptive_percent_refinement",v=>v>0&&v<=100),

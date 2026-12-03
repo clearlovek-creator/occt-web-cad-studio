@@ -14,8 +14,8 @@ const roles={
   far_field:'远场后处理：方向图、增益或 RCS。需辐射（开放）边界，每个工程至多一个。',
 };
 const rules={
-  frequency_hz:{unit:'Hz',exclusiveMinimum:0},
-  sweep_kind:{},sweep_start_hz:{unit:'Hz',exclusiveMinimum:0},sweep_stop_hz:{unit:'Hz',exclusiveMinimum:0},sweep_points:{minimum:2,maximum:201},sweep_values_hz:{},
+  frequency_ghz:{unit:'GHz',exclusiveMinimum:0},
+  sweep_kind:{},sweep_start_ghz:{unit:'GHz',exclusiveMinimum:0},sweep_stop_ghz:{unit:'GHz',exclusiveMinimum:0},sweep_points:{minimum:2,maximum:201},sweep_values_ghz:{},
   num_modes:{minimum:1,maximum:64},epsilon_r:{exclusiveMinimum:0},mu_r:{exclusiveMinimum:0},
   loss_tangent:{minimum:0},conductivity:{unit:'S/m',minimum:0},
   resistance:{unit:'Ω',minimum:0},reactance:{unit:'Ω'},inductance:{unit:'H',minimum:0},capacitance:{unit:'F',minimum:0},
@@ -41,7 +41,7 @@ export function solverPropertyContract(mode,type){
   const fields=definition.fields.map(field=>{
     const constraint={...rules[field.key]};
     if(role==='finite_conductivity'&&field.key==='conductivity'){delete constraint.minimum;constraint.exclusiveMinimum=0;}
-    return {key:field.key,type:field.type,required:true,supportsExpressions:false,...constraint,...(field.options?{options:field.options}:{})};
+    return {key:field.key,type:field.type,required:field.required!==false,supportsExpressions:false,...constraint,...(field.options?{options:field.options}:{})};
   });
   return {consumedBySolver:true,role:roles[role],fields,
     ...(role==='wave_port'?{instanceParameters:[lineParameter]}:{}),
@@ -73,6 +73,8 @@ export function validateSolverProperty(mode,instance){
   const contract=solverPropertyContract(mode,{key:instance.typeKey});
   for(const rule of contract.fields){
     const value=instance.value?.[rule.key];
+    // Optional fields (required=false) may be absent; present values are still checked.
+    if(rule.required===false&&(value===undefined||value===null))continue;
     const legal=rule.type==='bool'?typeof value==='boolean':
       rule.type==='enum'?rule.options.includes(value):
       rule.type==='expression'?typeof value==='string':

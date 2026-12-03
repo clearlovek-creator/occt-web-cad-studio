@@ -196,6 +196,26 @@ export class PropertySchemaStore {
   switchMode(documentId, profile, { confirmed = false } = {}) {
     const previous=this.get(documentId);
     if((previous.mode?.id??"general")===profile.id&&(previous.mode?.version??1)===profile.version)return this.list(documentId);
+    // Same solver, newer template: upgrade types in place and migrate instance
+    // values instead of clearing everything (Hz→GHz frequency fields etc.).
+    if(previous.mode?.id===profile.id&&previous.mode.solver===profile.solver&&previous.mode.version<profile.version){
+      const record=clone(previous);
+      record.mode={id:profile.id,name:profile.name,version:profile.version,solver:profile.solver};
+      const migrations=this.solverTemplateMigrations(previous.mode.version,profile.version);
+      const oldTypes=new Map(record.types.map(type=>[type.key,type]));
+      for(const type of record.types){
+        const fresh=profile.types.find(row=>row.key===type.key);
+        if(fresh){type.fields=clone(fresh.fields);type.name=fresh.name;type.description=fresh.description;if(fresh.category)type.category=fresh.category;}
+      }
+      for(const definition of profile.types)if(!oldTypes.has(definition.key))this.createTypeIn(record,definition);
+      for(const instance of record.instances){
+        for(const migration of migrations)migration(instance);
+        // Drop values whose keys no longer exist in the upgraded type fields.
+        const type=record.types.find(row=>row.typeId===instance.typeId);
+        if(type)for(const key of [...Object.keys(instance.value)])if(!type.fields.some(field=>field.key===key))delete instance.value[key];
+      }
+      return this.replaceSnapshot(documentId,record);
+    }
     if(previous.instances.length&&!confirmed)throw Object.assign(Error("此工程已有属性实例，请确认清除后再切换模式。"),{code:"SOLVER_MODE_CONFIRM_REQUIRED"});
     const record=defaultState();
     if(profile.id!=="general"){
@@ -203,6 +223,29 @@ export class PropertySchemaStore {
       for(const type of profile.types)this.createTypeIn(record,type);
     }
     return this.replaceSnapshot(documentId,record);
+  }
+
+  /** Value migrations between hfem3d template versions. v1→v2: Hz → GHz. */
+  solverTemplateMigrations(fromVersion,toVersion){
+    const migrations=[];
+    if(fromVersion<2){
+      const pairs=[["frequency_hz","frequency_ghz",1e-9],["sweep_start_hz","sweep_start_ghz",1e-9],["sweep_stop_hz","sweep_stop_ghz",1e-9]];
+      for(const [from,to,scale] of pairs)migrations.push(instance=>{
+        const value=instance.value?.[from];
+        if(typeof value==="number"&&Number.isFinite(value)&&instance.value[to]===undefined){
+          const converted=value*scale;
+          if(Number.isFinite(converted)&&converted>0)instance.value[to]=Number(converted.toPrecision(12));
+        }
+      });
+      migrations.push(instance=>{
+        const raw=instance.value?.sweep_values_hz;
+        if(typeof raw==="string"&&raw.trim()&&instance.value.sweep_values_ghz===undefined){
+          const converted=raw.split(/[,，\s]+/).filter(Boolean).map(Number).filter(value=>Number.isFinite(value)&&value>0).map(value=>value*1e-9);
+          if(converted.length)instance.value.sweep_values_ghz=converted.map(value=>String(Number(value.toPrecision(12)))).join(", ");
+        }
+      });
+    }
+    return migrations;
   }
 
   createType(documentId, input = {}) {

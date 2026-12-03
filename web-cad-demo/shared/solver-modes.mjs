@@ -1,6 +1,10 @@
 const field = (key, label, type, value, options) => ({
   key, label, type, required: true, ...(value === undefined ? {} : { default: value }), ...(options ? { options } : {}),
 });
+/** Optional field: empty saves fine; consumed only when the mode needs it. */
+const optionalField = (key, label, type, value, options) => ({
+  ...(field(key, label, type, value, options)), required: false,
+});
 const type = (key, name, targetScope, fields, description = "", category = "") => ({
   key: "hfem3d." + key, name, targetScope, association: targetScope === "project" ? "none" : "required",
   ...(targetScope === "face" ? { targetMode: "multiple", splitPolicy: "all-descendants" } : {}), description, fields,
@@ -10,13 +14,13 @@ export const BUILTIN_SOLVER_MODES = Object.freeze([
   { id: "general", name: "通用模式", version: 1, solver: null, builtin: true, types: [] },
   { id: "hfem3d", name: "高频电磁 · hfem3d", version: 2, solver: "hfem3d", builtin: true, types: [
     type("analysis", "高频求解设置", "project", [
-      field("frequency_hz", "频率 (Hz)", "double"),
+      field("frequency_ghz", "频率 (GHz)", "double"),
       field("default_boundary", "未指定的外边界", "enum", "pec", ["pec", "pmc", "radiation"]),
       field("sweep_kind", "扫频方式", "enum", "single", ["single", "linear", "log", "list"]),
-      field("sweep_start_hz", "扫频起始 (Hz)", "double", 1000000000),
-      field("sweep_stop_hz", "扫频终止 (Hz)", "double", 2000000000),
-      field("sweep_points", "扫频点数", "int", 11),
-      field("sweep_values_hz", "自定义频点列表 (Hz，逗号分隔)", "expression", ""),
+      optionalField("sweep_start_ghz", "扫频起始 (GHz)", "double", 1),
+      optionalField("sweep_stop_ghz", "扫频终止 (GHz)", "double", 2),
+      optionalField("sweep_points", "扫频点数", "int", 11),
+      optionalField("sweep_values_ghz", "自定义频点列表 (GHz，逗号分隔，仅列表模式)", "expression", ""),
       field("adaptive_enabled", "自适应加密", "bool", false),
       field("adaptive_max_delta_s", "自适应收敛 ΔS", "double", 0.02),
       field("adaptive_maximum_passes", "最大加密轮数", "int", 5),

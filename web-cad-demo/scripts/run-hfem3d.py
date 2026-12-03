@@ -89,6 +89,7 @@ def main():
     parser.add_argument("--validate-only", action="store_true", help="Build and verify the solver region without solving")
     parser.add_argument("--sweep-linear", nargs=3, metavar=("START_HZ", "STOP_HZ", "POINTS"), help="Override the embedded sweep with a linear Hz range")
     parser.add_argument("--progress", action="store_true", help="Write completed point events to stderr")
+    parser.add_argument("--verbose", action="store_true", help="Emit solver progress lines (adaptive passes) to stderr")
     args = parser.parse_args()
 
     import hfem3d
@@ -146,7 +147,16 @@ def main():
         if not region.ports and not region.lumped_ports and not far_only:
             parser.error("Computing S parameters requires at least one port. Use --validate-only to inspect a passive region.")
         if not far_only and adaptive:
-            freqs, matrix = hfem3d.solve_from_json(args.spec)
+            # Verbose solver lines must go to stderr: stdout is the JSON result
+            # channel consumed verbatim by the gateway.
+            if args.verbose:
+                _real_stdout, sys.stdout = sys.stdout, sys.stderr
+                try:
+                    freqs, matrix = hfem3d.solve_from_json(args.spec, verbose=True)
+                finally:
+                    sys.stdout = _real_stdout
+            else:
+                freqs, matrix = hfem3d.solve_from_json(args.spec)
             matrix = np.asarray(matrix)
             if matrix.ndim != 3 or matrix.shape[1] != matrix.shape[2] or not matrix.size or not np.isfinite(matrix).all():
                 raise ValueError("The adaptive solver did not produce a finite scattering tensor.")
