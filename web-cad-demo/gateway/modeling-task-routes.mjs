@@ -33,7 +33,7 @@ async function emptyBody(request) {
         throw new ModelingTaskError('MODELING_TASK_ARGUMENTS', '任务控制请求不能携带命令参数。', 400);
 }
 export async function handleModelingTaskRoute({ request, response, url, service, readJson, prepareCommand, beforeReserve, sendJson, webOrigin, port }) {
-    const match = url.pathname.match(/^\/api\/documents\/([A-Za-z0-9_-]{1,64})\/modeling-tasks(?:\/([a-f0-9-]{36})(?:\/(cancel|result|abandon))?)?$/);
+    const match = url.pathname.match(/^\/api\/documents\/([A-Za-z0-9_-]{1,64})\/modeling-tasks(?:\/([a-f0-9-]{36})(?:\/(cancel|result|abandon|acknowledge))?)?$/);
     if (!match)
         return false;
     authorizeModelingTaskRequest(request, webOrigin, port);
@@ -64,6 +64,11 @@ export async function handleModelingTaskRoute({ request, response, url, service,
         return true;
     }
     if(taskId&&request.method==='POST'&&action==='abandon'){await emptyBody(request);sendJson(response,200,{ok:true,protocolVersion:1,documentId,modelingTask:service.abandonUnsubmitted(documentId,taskId)});return true;}
+    if (taskId && request.method === 'POST' && action === 'acknowledge') {
+        await emptyBody(request);
+        sendJson(response, 200, { ...service.acknowledge(documentId, taskId), protocolVersion: 1 });
+        return true;
+    }
     if (taskId && request.method === 'POST' && action === 'cancel') {
         await emptyBody(request);
         sendJson(response, 202, { ok: true, protocolVersion: 1, documentId, modelingTask: service.cancel(documentId, taskId) });

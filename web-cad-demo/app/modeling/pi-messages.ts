@@ -16,6 +16,20 @@ export function piDetailPage(content:string,requestedPage:number){
 }
 /** Queries already return observations; mutations require one viewport reconciliation. */
 export function piToolNeedsReconcile(name:string):boolean{return Boolean(name)&&!['query_model','measure_geometry','geometry__measure','geometry__check','geometry__relation','body__presentation','property__list','property__type__list','property__instance__list','property__package__export'].includes(name);}
+/** Extract the bound modeling task id from a tool message whose outcome is unknown,
+ * so the user can acknowledge (close) it after manual verification. */
+export function piToolUnknownTaskId(item: PiMessage): string | null {
+  if (item.status !== 'interrupted') return null;
+  try {
+    const text = item.resultText || '';
+    if (!text || text.length > 65536) return null;
+    const result = JSON.parse(text);
+    if (!result || typeof result !== 'object' || result.ok !== false || result.outcome !== 'unknown') return null;
+    const task = result.modelingTask;
+    const bound = task?.version === 1 && typeof task.taskId === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(task.taskId) && typeof task.documentId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(task.documentId);
+    return bound ? task.taskId : null;
+  } catch { return null; }
+}
 export function piNativeMessageKey(message: Record<string,unknown>): string | undefined {
   if(typeof message.id==='string'&&message.id)return `${message.role}:${message.id}`;
   return typeof message.timestamp==='number'&&Number.isFinite(message.timestamp)?`${message.role}:${message.timestamp}`:undefined;

@@ -434,6 +434,10 @@ export class ModelingTaskClient {
     async readResult(taskId:string){const session=this.sessions.get(taskId);if(!session)throw this.error('MODELING_TASK_NOT_FOUND','页面未持有此任务身份。',404);const task=await this.check(taskId);if(task.phase!=='succeeded')throw this.error('MODELING_TASK_RESULT_UNCONFIRMED','原任务尚未证明提交，未读取或重做修改。',409);const {payload}=await this.json(this.route(task,'/result'),undefined,64*1024*1024);const result=payload.result as ModelingCommandResponse;if(!result||result.ok!==true||result.documentId!==task.documentId)throw this.error('MODELING_TASK_PROTOCOL','原任务回执不属于其工程。');return result;}
     async check(taskId: string) { const session = this.sessions.get(taskId); if (!session)
         throw this.error('MODELING_TASK_NOT_FOUND', '页面未持有此任务身份。', 404); session.startedAt = Date.now(); const value = await this.refresh(taskId); session.stopped = modelingTaskTerminal(value.phase); this.schedule(session); return value; }
+    async acknowledge(taskId: string) { const session = this.sessions.get(taskId); if (!session)
+        throw this.error('MODELING_TASK_NOT_FOUND', '页面未持有此任务身份。', 404); if (session.task.phase !== 'unknown')
+        throw this.error('MODELING_TASK_NOT_UNKNOWN', '只有结果待核对的任务支持按已核对关闭。', 409); const { payload } = await this.json(this.route(session.task, '/acknowledge'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); if (payload?.ok !== true || payload.taskId !== taskId)
+        throw this.error('MODELING_TASK_PROTOCOL', '已核对关闭回复不符合协议。'); clearTimeout(session.timer); this.sessions.delete(taskId); this.emit(); return payload; }
     async clearCompleted(documentId: string) {if([...this.sessions.values()].some(item=>item.task.documentId===documentId&&item.downloadAbort))throw this.error('PROJECT_BACKUP_DOWNLOAD_BUSY','备份下载尚未结束，未清理任务记录。',409); const { payload } = await this.json(`${this.apiRoot}/documents/${encodeURIComponent(documentId)}/modeling-tasks`, { method: 'DELETE' }); const cleanup = payload.cleanup as {
         deleted?: number;
         retained?: number;

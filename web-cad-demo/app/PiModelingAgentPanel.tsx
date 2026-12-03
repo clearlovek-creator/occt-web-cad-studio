@@ -5,7 +5,7 @@ import { API_ROOT } from "./api-config";
 import type { ModelingCommandResponse, ModelingSelection } from "./modeling/command-contract";
 import { useModelingController } from "./modeling/modeling-controller";
 import { modelingController } from "./modeling/runtime";
-import { applyNativePiMessage, applyPiToolEvent, piNativeMessageKey, flattenMessages, isNearPiConversationEnd, piRuntimeError, piThinkingSummary, piToolSummary, piToolNeedsReconcile, piDetailPage, shouldSubmitPiMessage, PI_IMAGE_TYPES, piImageType, piImageUrl, type PiImage, type PiMessage } from "./modeling/pi-messages";
+import { applyNativePiMessage, applyPiToolEvent, piNativeMessageKey, flattenMessages, isNearPiConversationEnd, piRuntimeError, piThinkingSummary, piToolSummary, piToolNeedsReconcile, piToolUnknownTaskId, piDetailPage, shouldSubmitPiMessage, PI_IMAGE_TYPES, piImageType, piImageUrl, type PiImage, type PiMessage } from "./modeling/pi-messages";
 import {PiEventConnection,type PiConnectionPhase} from './modeling/pi-event-connection';
 import {PiStopCoordinator,type PiStopState} from './modeling/pi-stop-state';
 import {modelingTaskTerminal} from '../shared/modeling-task-status.mjs';
@@ -30,12 +30,14 @@ function readPiImage(file: File, mimeType: PiImage['mimeType']): Promise<Attachm
   });
 }
 
-function PiMessageDetails({item,onOpen}:{item:PiMessage;onOpen:()=>void}){
+function PiMessageDetails({item,onOpen,onAcknowledge}:{item:PiMessage;onOpen:()=>void;onAcknowledge:(taskId:string)=>Promise<void>}){
   const [expanded,setExpanded]=useState(false);
   const [requestedPage,setRequestedPage]=useState(0);
+  const [ackState,setAckState]=useState<'idle'|'busy'|'done'|'failed'>('idle');
   const summary=item.role==='thinking'?piThinkingSummary(item):piToolSummary(item);
   const page=expanded?piDetailPage(item.content,requestedPage):null;
-  return <details className="pi-agent-details" onToggle={event=>{const open=event.currentTarget.open;setExpanded(open);if(open)onOpen();}}><summary title={summary}>{summary}</summary>{page&&<>{page.pages>1&&<div className="pi-agent-detail-pages" aria-label="详情分段"><span role="status">第 {page.index+1} / {page.pages} 段 · 复制包含全文</span><button type="button" disabled={page.index===0} onClick={()=>setRequestedPage(0)}>首页</button><button type="button" disabled={page.index===0} onClick={()=>setRequestedPage(page.index-1)}>上一段</button><button type="button" disabled={page.index===page.pages-1} onClick={()=>setRequestedPage(page.index+1)}>下一段</button><button type="button" disabled={page.index===page.pages-1} onClick={()=>setRequestedPage(page.pages-1)}>末段</button></div>}<div key={page.index} className="pi-agent-message-content">{page.text}</div></>}</details>;
+  const unknownTaskId=item.role==='tool'?piToolUnknownTaskId(item):null;
+  return <details className="pi-agent-details" onToggle={event=>{const open=event.currentTarget.open;setExpanded(open);if(open)onOpen();}}><summary title={summary}>{summary}</summary>{unknownTaskId&&ackState!=='done'&&<div className="pi-agent-acknowledge"><button type="button" disabled={ackState==='busy'} title="确认已核对结果并关闭此提示；不会修改工程，只清除这条任务状态记录。" onClick={()=>{setAckState('busy');onAcknowledge(unknownTaskId).then(()=>setAckState('done')).catch(()=>setAckState('failed'));}}>{ackState==='busy'?'关闭中…':ackState==='failed'?'关闭失败，重试':'已核对，关闭'}</button></div>}{page&&<>{page.pages>1&&<div className="pi-agent-detail-pages" aria-label="详情分段"><span role="status">第 {page.index+1} / {page.pages} 段 · 复制包含全文</span><button type="button" disabled={page.index===0} onClick={()=>setRequestedPage(0)}>首页</button><button type="button" disabled={page.index===0} onClick={()=>setRequestedPage(page.index-1)}>上一段</button><button type="button" disabled={page.index===page.pages-1} onClick={()=>setRequestedPage(page.index+1)}>下一段</button><button type="button" disabled={page.index===page.pages-1} onClick={()=>setRequestedPage(page.pages-1)}>末段</button></div>}<div key={page.index} className="pi-agent-message-content">{page.text}</div></>}</details>;
 }
 
 export function PiModelingAgentPanel({ revision, selection, onCommitted }: Props) {
@@ -404,7 +406,7 @@ export function PiModelingAgentPanel({ revision, selection, onCommitted }: Props
       {!messages.length&&!ownerRecovery && <div className="pi-agent-empty"><strong>描述建模目标，或与 Pi Agent 讨论方案</strong><span>工具和思考默认折叠，点击查看详情。建模结果同步到当前工程。</span></div>}
       {messages.map((item) => <article key={item.id} className={`pi-agent-message ${item.role === "user" ? "user" : item.role === "tool" ? "tool" : item.role === "system" ? "system" : "assistant"}`}>
         <div className="pi-agent-message-meta"><span>{item.role === "user" ? "你" : item.role === "tool" ? item.toolName || "CAD MCP" : item.role === "system" ? "系统" : "Pi Agent"}</span><button type="button" onClick={() => void copy(item)} aria-label="复制消息">{copyId === item.id ? "已复制" : "复制"}</button></div>
-        {item.role === "tool" || item.role === "thinking" ? <PiMessageDetails item={item} onOpen={()=>{followMessages.current=false;}}/> : <div className="pi-agent-message-content">{item.content}</div>}
+        {item.role === "tool" || item.role === "thinking" ? <PiMessageDetails item={item} onOpen={()=>{followMessages.current=false;}} onAcknowledge={async(taskId)=>{await modelingController.acknowledgeModelingTask(taskId);void modelingController.refreshModelingTasks(documentId).catch(()=>{});}}/> : <div className="pi-agent-message-content">{item.content}</div>}
         {/* eslint-disable-next-line @next/next/no-img-element -- native Pi history already contains the inline image. */}
         {item.images?.length ? <div className="pi-agent-images">{item.images.map((image,index)=><img key={index} src={piImageUrl(image)} alt={`消息图片 ${index+1}`} loading="lazy"/>)}</div> : null}
       </article>)}

@@ -630,6 +630,9 @@ html, body { background: var(--cad-bg); color: var(--cad-text); font: 12px "Sego
 .pi-agent-details summary:focus-visible { outline: 2px solid var(--cad-accent); outline-offset: 2px; }
 .pi-agent-details[open] > .pi-agent-message-content { margin-top: 8px; max-height: 320px; overflow: auto; }
 .pi-agent-detail-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; color: var(--cad-text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.pi-agent-acknowledge { display: flex; margin-top: 6px; }
+.pi-agent-acknowledge > button { padding: 6px 10px; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-inset); color: var(--cad-text); cursor: pointer; font-size: 12px; }
+.pi-agent-acknowledge > button:hover:not(:disabled) { border-color: var(--cad-accent, #4a9); }
 .pi-agent-detail-pages > span { flex: 1 0 100%; }
 .pi-agent-detail-pages > button { min-width: 40px; min-height: 40px; padding: 4px 8px; border: 1px solid var(--cad-border); border-radius: 3px; background: var(--cad-inset); color: var(--cad-text); cursor: pointer; font-size: 12px; }
 .pi-agent-detail-pages > button:hover:not(:disabled) { background: var(--cad-surface-3); color: var(--cad-accent); }

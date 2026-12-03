@@ -229,6 +229,19 @@ export class ModelingTaskService {
         const priority = record => TERMINAL.has(record.phase) ? 2 : record.ownerInstanceId === this.ownerInstanceId && record.phase !== 'unknown' ? 0 : 1;
         return [...this.records.values()].filter(record => record.documentId === documentId).sort((a, b) => priority(a) - priority(b) || b.createdAt.localeCompare(a.createdAt)).slice(0, 100).map(record => this.publicRecord(record));
     }
+    acknowledge(documentId, taskId) {
+        // User-confirmed closure for tasks stuck in 'unknown' after an interrupted
+        // outcome. The record's purpose (prompting manual verification) is fulfilled;
+        // deleting it does not touch project history or geometry data.
+        const record = this.checked(taskId, documentId);
+        if (this.active.has(taskId))
+            throw fault('MODELING_TASK_ACTIVE', '任务仍在执行，不能按已核对关闭。');
+        if (record.phase !== 'unknown')
+            throw fault('MODELING_TASK_NOT_UNKNOWN', '只有结果待核对的任务支持按已核对关闭。', 409);
+        fs.rmSync(this.file(taskId), { force: true });
+        this.records.delete(taskId);
+        return { ok: true, documentId, taskId, acknowledged: true };
+    }
     abandonUnsubmitted(documentId, taskId) {
         const record = this.checked(taskId, documentId);
         if (record.ownerInstanceId !== this.ownerInstanceId || record.phase !== 'reserved' || this.active.has(taskId))

@@ -23,7 +23,10 @@ export function captureMeshMaterialSource(view,source=captureMeshSource(view)){
   const used=new Set(),bodies=source.bodies.map(body=>{
     const current=metadata.get(body.bodyId);if(!current||!isMeshMaterialName(current.material))throw invalid();
     if(current.material){if(!definitions.has(current.material))throw invalid();used.add(current.material);}
-    return {bodyId:body.bodyId,material:current.material||null};
+    // Volume is part of the captured source identity: the enclosure-overlap
+    // exemption in cell material resolution ranks bodies by CAD volume.
+    const volume=current.volume;
+    return {bodyId:body.bodyId,material:current.material||null,...(typeof volume==='number'&&Number.isFinite(volume)?{volume}:{})};
   });
   const materials=[...used].sort().map(name=>({name,definition:canonicalMeshMaterial(definitions.get(name))}));
   const value={version:1,basis:'cad-body-material-snapshot-v1',bodies,materials};

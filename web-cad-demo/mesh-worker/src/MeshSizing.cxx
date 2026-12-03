@@ -2,6 +2,7 @@
 #include <gmsh.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <regex>
 #include <set>
 #include <sstream>
@@ -42,7 +43,18 @@ MeshSizingScope::MeshSizingScope(const JsonValue& parameters,const PreparedMeshM
     // This worker can process multiple requests. Never leak this request's
     // meshing policy into later automatic or file-tool jobs.
     for(const auto& name:{"Mesh.MeshSizeMin","Mesh.MeshSizeMax","Mesh.MeshSizeFactor","Mesh.MeshSizeFromPoints","Mesh.MeshSizeFromCurvature","Mesh.MeshSizeExtendFromBoundary"}){double value;gmsh::option::getNumber(name,value);myOptions.emplace_back(name,value);}
-    gmsh::option::setNumber("Mesh.MeshSizeMin",minimum);gmsh::option::setNumber("Mesh.MeshSizeMax",global);gmsh::option::setNumber("Mesh.MeshSizeFactor",1);gmsh::option::setNumber("Mesh.MeshSizeFromPoints",0);gmsh::option::setNumber("Mesh.MeshSizeFromCurvature",0);gmsh::option::setNumber("Mesh.MeshSizeExtendFromBoundary",0);
+    // MeshSizeMin=global caused gmsh 3D refinement to blow the commit budget:
+    // with every point forced to at least the target size, the surface+volume
+    // pipelines over-refine far beyond Max-limited sizing on repaired BREP
+    // models. Min stays at gmsh's default (0); Max alone expresses "target size".
+    gmsh::option::setNumber("Mesh.MeshSizeMax",global);gmsh::option::setNumber("Mesh.MeshSizeFactor",1);gmsh::option::setNumber("Mesh.MeshSizeFromPoints",0);gmsh::option::setNumber("Mesh.MeshSizeFromCurvature",0);gmsh::option::setNumber("Mesh.MeshSizeExtendFromBoundary",0);
+    if(rules.empty()){
+      // Pure global size: native Mesh.MeshSizeMin/Max already express it exactly.
+      // A MathEval background field is memory-expensive for gmsh 3D refinement
+      // on larger models (commit budget blowups with constant fields), so it is
+      // reserved for the local-rule cases that actually need a field.
+      std::ostringstream out;out<<std::setprecision(17)<<"{\"version\":1,\"strategy\":\"native-size-range-v1\",\"globalSize\":"<<global<<",\"rules\":[]}";myReport=out.str();return;
+    }
     const auto constant=[&](double value){const int tag=gmsh::model::mesh::field::add("MathEval");myFields.push_back(tag);gmsh::model::mesh::field::setString(tag,"F",JsonSerialize(JsonValue(value)));return tag;};
     std::vector<double> fields{static_cast<double>(constant(global))};
     for(const auto& rule:rules){const int source=constant(rule.Value.GetNumber("size")),restricted=gmsh::model::mesh::field::add("Restrict");myFields.push_back(restricted);gmsh::model::mesh::field::setNumber(restricted,"InField",source);gmsh::model::mesh::field::setNumber(restricted,"IncludeBoundary",1);gmsh::model::mesh::field::setNumbers(restricted,"VolumesList",std::vector<double>(rule.Volumes.begin(),rule.Volumes.end()));gmsh::model::mesh::field::setNumbers(restricted,"SurfacesList",std::vector<double>(rule.Surfaces.begin(),rule.Surfaces.end()));fields.push_back(restricted);
