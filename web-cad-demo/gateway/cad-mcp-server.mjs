@@ -46,7 +46,7 @@ const REQUIRED_FIELDS = {
   "boolean.fuse": { inputs: ["targetBody", "toolBody"] }, "boolean.cut": { inputs: ["targetBody", "toolBody"] }, "boolean.common": { inputs: ["targetBody", "toolBody"] },
   "boolean.section": { inputs: ["targetBody", "toolBody"] }, "boolean.split": { inputs: ["targetBody", "toolBody"] }, "boolean.partition": { inputs: ["targetBody", "toolBody"] },
   "boolean.fragments": { inputs: ["targetBody", "toolBody"] }, "boolean.imprint": { inputs: ["targetBody", "toolBody"] },
-  "detail.fillet": { inputs: ["bodyId", "edgeId"], parameters: ["radius"] }, "detail.chamfer": { inputs: ["bodyId", "edgeId"], parameters: ["distance"] },
+  "detail.fillet": { inputs: ["bodyId"], parameters: ["radius"], anyOfInputs: [["edgeId"], ["edgeIds"]] }, "detail.chamfer": { inputs: ["bodyId"], parameters: ["distance"], anyOfInputs: [["edgeId"], ["edgeIds"]] },
   "detail.shell": { inputs: ["bodyId", "faceId"], parameters: ["thickness"] }, "detail.thicken": { inputs: ["bodyId", "faceId"], parameters: ["thickness"] }, "detail.offset": { inputs: ["bodyId"], parameters: ["distance"] },
   "detail.revolve": { inputs: ["bodyId", "faceId"], parameters: ["angleDegrees", "originX", "originY", "originZ", "axisX", "axisY", "axisZ"] },
   "detail.sweep": { inputs: ["bodyId", "faceId"] }, "detail.pipe": { inputs: ["bodyId", "faceId"] },
@@ -102,12 +102,14 @@ function operationInputSchema(operation, nativeCapabilities) {
   const inputProperties = Object.fromEntries(inputFields.map((field) => [field,
     field === "sections" ? loftSectionsSchema(nativeCapabilities)
       : field === "pathEdgeIds" ? {type:"array",minItems:1,maxItems:32,uniqueItems:true,items:{type:"string",pattern:"^edge-[0-9]+-[1-9][0-9]*$"}}
+      : field === "edgeIds" ? {type:"array",minItems:1,maxItems:256,uniqueItems:true,items:{type:"string",pattern:"^edge-[0-9]+-[1-9][0-9]*$"},description:"Multiple edges for one fillet/chamfer, e.g. all four vertical edges of a box in one call."}
       : isBoolean && ['targetBodies','toolBodies'].includes(field) ? {type:'array',minItems:1,maxItems:32,uniqueItems:true,items:{type:'string'}}
       : field === "selectionType" ? { type: "string", enum: ["body", "face", "edge"] } : { type: "string" },
   ]));
   const properties = {
     inputs: { type: "object", properties: inputProperties, ...(required.inputs?.length && !isBoolean ? { required: required.inputs } : {}), additionalProperties: true,
-      ...(isBoolean ? {allOf:[{anyOf:[{required:['targetBody']},{required:['targetBodies']}]},{anyOf:[{required:['toolBody']},{required:['toolBodies']}]}]} : {}) },
+      ...(isBoolean ? {allOf:[{anyOf:[{required:['targetBody']},{required:['targetBodies']}]},{anyOf:[{required:['toolBody']},{required:['toolBodies']}]}]} : {}),
+      ...(required.anyOfInputs && !isBoolean ? {allOf:[{anyOf:required.anyOfInputs.map(group=>({required:group}))}]} : {}) },
     parameters: { type: "object", properties: parameterProperties, ...(required.parameters?.length ? { required: required.parameters } : {}), additionalProperties: true },
   };
   const rootRequired = [];
@@ -165,6 +167,7 @@ for(const tool of commandTools)if(tool.operation.startsWith('property.'))tool.de
 for(const tool of commandTools)if(['property.instance.create','property.instance.update'].includes(tool.operation))
   tool.description+=' Use property__instance__preview first if values or expressions are uncertain. integrationLine sets both endpoints, null clears, and omitted attributes stay unchanged. On update valuePatch changes only named values and integrationLinePatch changes one or both endpoints of an existing line.';
 for(const tool of commandTools)if(["detail.sweep","detail.pipe"].includes(tool.operation))tool.description+=" Either supply legacy pathX/pathY/pathZ, or observed pathBodyId with 1-32 ordered pathEdgeIds. Model paths use actual OCCT curves, require connected G1 tangency, and retain historical source identities. placement=actual requires the profile at the path start normal plane; placement=align-start explicitly moves/rotates a profile copy, not the source. frame is corrected-frenet or frenet; reverse flips the complete route. Planar profile holes are retained; sharp corners and singular/self-overlapping torus sections are rejected. Existing curved features are edited with feature.update parameters.sweepDefinition, omitting profile/path to retain their references.";
+for(const tool of commandTools)if(["detail.fillet","detail.chamfer"].includes(tool.operation))tool.description+=" Prefer inputs.edgeIds (1-256 edges, e.g. all four vertical box edges in ONE call) over repeated single edgeId calls. radius/distance accepts a number or a scalar expression referencing project variables (e.g. \"fillet_r\"); expression-built features recompute automatically when variables change.";
 
 const batchTool = {
   name:'batch_modify', annotations:{readOnlyHint:false},
@@ -195,6 +198,25 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
   }));
   const revisions=new Map();
   const remember=result=>{if(typeof result?.stateToken==='string'&&/^[a-f0-9]{64}$/.test(result.stateToken)&&Number.isInteger(result.revision)&&result.revision>=0){revisions.set(result.stateToken,result.revision);while(revisions.size>16)revisions.delete(revisions.keys().next().value);}return result;};
+  /** Slim tool replies for the model: keep command feedback, identifiers and
+   * key state (revision/stateToken/variable values), drop bulky presentation
+   * payloads the agent never needs (triangles, per-edge tables, feature
+   * history details). Keeps context usage low across long modeling sessions. */
+  const slimForModel=result=>{
+    if(!result||typeof result!=='object'||Array.isArray(result))return result;
+    const keep={},drop=['bodyPresentations','edges','faces','featurePreviews','bodyGeometry'];
+    for(const [key,value] of Object.entries(result)){
+      if(drop.includes(key))continue;
+      if(key==='features'&&Array.isArray(value)){
+        keep[key]=value.slice(0,24).map(feature=>({id:feature.id,type:feature.type,name:feature.name,state:feature.state,
+          ...(feature.parameters?{parameters:feature.parameters}:{}),
+          ...(feature.bodies?{bodies:feature.bodies}:{})}));
+        continue;
+      }
+      keep[key]=value;
+    }
+    return keep;
+  };
   const queryCad=async (args,signal)=>{
     const focused=['property-search','property-type-search','property-type','property-instance'].includes(args?.kind);
     const keys=['search','typeId','typeKey','instanceId','topologyId','offset','limit','baseStateToken'];
@@ -303,7 +325,8 @@ export function createCadMcpHandler({ apiRoot = process.env.CAD_GEOMETRY_API_URL
       if (method === "tools/call") {
         const name = params.name;
         const result = await callCadTool(name, params.arguments || {}, signal);
-        return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], isError: false } };
+        const payload = /^query/.test(name)? result : slimForModel(result);
+        return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(payload) }], isError: false } };
       }
       return { jsonrpc: "2.0", id: id ?? null, error: { code: -32601, message: `Method not found: ${method}` } };
     } catch (error) {

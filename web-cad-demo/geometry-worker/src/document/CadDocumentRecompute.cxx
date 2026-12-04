@@ -287,6 +287,36 @@ void prepareSelection(FeatureNode& feature, const ReplayBody& source)
   selected->second = kind + "-0-" + std::to_string(index);
 }
 
+/** Collect stored detail edges: the edgeId.N list first (multi-edge
+ * fillets/chamfers), falling back to the legacy single edgeId parameter. */
+std::vector<int> detailEdgeIndexes(const FeatureNode& feature, const ShapeSerializer& topology, const char* label)
+{
+  std::vector<std::string> ids;
+  for (int index = 0; ; ++index)
+  {
+    const std::string key = "edgeId." + std::to_string(index);
+    const auto found = feature.StringParameters.find(key);
+    if (found == feature.StringParameters.end()) break;
+    ids.push_back(found->second);
+  }
+  if (ids.empty())
+  {
+    const auto found = feature.StringParameters.find("edgeId");
+    if (found != feature.StringParameters.end()) ids.push_back(found->second);
+  }
+  if (ids.empty())
+    throw CadError("EDGE_NOT_FOUND", std::string("The stored ") + label + " edge cannot be resolved during recompute.");
+  std::vector<int> edgeIndexes;
+  for (const std::string& id : ids)
+  {
+    const int edgeIndex = topologyIndex(id, "edge");
+    if (edgeIndex < 1 || edgeIndex > topology.Edges().Extent())
+      throw CadError("EDGE_NOT_FOUND", std::string("The stored ") + label + " edge cannot be resolved during recompute.");
+    edgeIndexes.push_back(edgeIndex);
+  }
+  return edgeIndexes;
+}
+
 TopoDS_Shape applyFillet(const TopoDS_Shape& input, const FeatureNode& feature, occweb::TopologyNames* names)
 {
   const double radius = number(feature, "radius");
@@ -295,12 +325,13 @@ TopoDS_Shape applyFillet(const TopoDS_Shape& input, const FeatureNode& feature, 
   // Use the same kernel/result validation as initial creation. Global plate
   // thickness is unrelated to the local cross-section of a vertical fillet.
   ShapeSerializer topology(input, 0, "recompute");
-  const int edgeIndex = topologyIndex(textParameter(feature, "edgeId"), "edge");
-  if (edgeIndex < 1 || edgeIndex > topology.Edges().Extent())
-    throw CadError("EDGE_NOT_FOUND", "The stored Fillet edge cannot be resolved during recompute.");
-  occweb::ValidatePlanarEdgeDetail(input,TopoDS::Edge(topology.Edges()(edgeIndex)),radius,true);
+  const std::vector<int> edgeIndexes = detailEdgeIndexes(feature, topology, "Fillet");
   BRepFilletAPI_MakeFillet builder(input);
-  builder.Add(radius, TopoDS::Edge(topology.Edges()(edgeIndex)));
+  for (int edgeIndex : edgeIndexes)
+  {
+    occweb::ValidatePlanarEdgeDetail(input,TopoDS::Edge(topology.Edges()(edgeIndex)),radius,true);
+    builder.Add(radius, TopoDS::Edge(topology.Edges()(edgeIndex)));
+  }
   builder.Build();
   if (!builder.IsDone()) throw CadError("BUILD_FAILED", "OCCT could not rebuild the Fillet. Try a smaller radius.");
   const TopoDS_Shape result = builder.Shape();
@@ -315,12 +346,13 @@ TopoDS_Shape applyChamfer(const TopoDS_Shape& input, const FeatureNode& feature,
   if (!std::isfinite(distance) || distance <= 0.0 || distance > 1000.0)
     throw CadError("INVALID_PARAMETER", "Chamfer distance must be between 0 and 1000 mm.");
   ShapeSerializer topology(input, 0, "recompute");
-  const int edgeIndex = topologyIndex(textParameter(feature, "edgeId"), "edge");
-  if (edgeIndex < 1 || edgeIndex > topology.Edges().Extent())
-    throw CadError("EDGE_NOT_FOUND", "The stored Chamfer edge cannot be resolved during recompute.");
-  occweb::ValidatePlanarEdgeDetail(input,TopoDS::Edge(topology.Edges()(edgeIndex)),distance,false);
+  const std::vector<int> edgeIndexes = detailEdgeIndexes(feature, topology, "Chamfer");
   BRepFilletAPI_MakeChamfer builder(input);
-  builder.Add(distance, TopoDS::Edge(topology.Edges()(edgeIndex)));
+  for (int edgeIndex : edgeIndexes)
+  {
+    occweb::ValidatePlanarEdgeDetail(input,TopoDS::Edge(topology.Edges()(edgeIndex)),distance,false);
+    builder.Add(distance, TopoDS::Edge(topology.Edges()(edgeIndex)));
+  }
   builder.Build();
   if (!builder.IsDone()) throw CadError("BUILD_FAILED", "OCCT could not rebuild the Chamfer. Try a smaller distance.");
   const TopoDS_Shape result = builder.Shape();

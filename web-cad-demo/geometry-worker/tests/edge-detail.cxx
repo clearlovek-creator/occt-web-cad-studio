@@ -1,4 +1,5 @@
 #include "../src/document/CadDocument.hxx"
+#include "../src/protocol/Json.hxx"
 #include "../src/document/CadError.hxx"
 #include "../src/features/EdgeDetailLimits.hxx"
 #include <BRepBuilderAPI_MakePolygon.hxx>
@@ -37,14 +38,14 @@ int main(){try{
   const double pi=std::acos(-1.0);
   for(const bool fillet:{true,false}){
     CadDocument document(fillet?"thin-fillet":"thin-chamfer");const auto base=JsonParser(document.CreateBox("base",40,30,1,false)).Parse();const auto body=base.GetString("bodyId"),feature=base.At("features").AsArray().front().GetString("id"),edge=vertical(document,body,1);
-    const auto result=JsonParser(fillet?document.Fillet("round",document.Revision(),body,edge,5):document.Chamfer("bevel",document.Revision(),body,edge,5)).Parse();
+    const auto result=JsonParser(fillet?document.Fillet("round",document.Revision(),body,{edge},JsonParser(R"({"radius":5})").Parse()):document.Chamfer("bevel",document.Revision(),body,{edge},JsonParser(R"({"distance":5})").Parse())).Parse();
     near(mass(document,body),1200-(fillet?25-25*pi/4:12.5),"Thin plate creation volume");
     document.UpdateFeature("thin-recompute",document.Revision(),feature,JsonParser(R"({"width":80,"depth":50,"height":0.125})").Parse());
     near(mass(document,body),500-.125*(fillet?25-25*pi/4:12.5),"Changed thin plate volume");
     const auto detail=result.At("features").AsArray().back().GetString("id");document.UpdateFeature("detail-edit",document.Revision(),detail,JsonParser(fillet?R"({"radius":8})":R"({"distance":8})").Parse());
     near(mass(document,body),500-.125*(fillet?64-16*pi:32),"Local detail edit volume");
     const auto before=document.Summary("same");bool rejected=false;
-    try{const auto view=JsonParser(document.BodyPresentation("current",body)).Parse();const auto current=view.At("edges").AsArray().front().GetString("edgeId");if(fillet)document.Fillet("invalid",document.Revision(),body,current,2000);else document.Chamfer("invalid",document.Revision(),body,current,2000);}catch(const CadError&){rejected=true;}
+    try{const auto view=JsonParser(document.BodyPresentation("current",body)).Parse();const auto current=view.At("edges").AsArray().front().GetString("edgeId");if(fillet)document.Fillet("invalid",document.Revision(),body,{current},JsonParser(R"({"radius":2000})").Parse());else document.Chamfer("invalid",document.Revision(),body,{current},JsonParser(R"({"distance":2000})").Parse());}catch(const CadError&){rejected=true;}
     require(rejected,"Invalid size/selection must still be refused");require(document.Summary("same")==before,"Rejected edge edit changed the document");
     std::cout<<"PASS thin plate "<<(fillet?"fillet":"chamfer")<<" uses local OCCT feasibility through upstream and detail recomputation\n";
   }

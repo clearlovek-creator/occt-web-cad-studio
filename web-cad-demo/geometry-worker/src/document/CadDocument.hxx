@@ -86,9 +86,9 @@ public:
   std::string Preview(const std::string& requestId, int offset = 0, int limit = 0) const;
   std::string BodyPresentation(const std::string& requestId, const std::string& bodyId) const;
   std::string Fillet(const std::string& requestId, int expectedRevision,
-                     const std::string& bodyId, const std::string& edgeId, double radius);
+                     const std::string& bodyId, const std::vector<std::string>& edgeIds, const JsonValue& parameters);
   std::string Chamfer(const std::string& requestId, int expectedRevision,
-                      const std::string& bodyId, const std::string& edgeId, double distance);
+                      const std::string& bodyId, const std::vector<std::string>& edgeIds, const JsonValue& parameters);
   std::string OffsetFeature(const std::string& requestId, int expectedRevision,
                             const std::string& operation, const std::string& bodyId,
                             const std::string& faceId, const JsonValue& parameters);

@@ -295,11 +295,16 @@ BodyRecord& CadDocument::bodyOrActive(const std::string& bodyId)
 }
 
 std::string CadDocument::Fillet(const std::string& requestId, const int expectedRevision,
-                                const std::string& bodyId, const std::string& edgeId,
-                                const double radius)
+                                const std::string& bodyId, const std::vector<std::string>& edgeIds,
+                                const JsonValue& parameters)
 {
   if (expectedRevision != myRevision)
     throw CadError("STALE_REVISION", "Model revision is stale. Reload the current model and select the edge again.");
+  if (edgeIds.empty()) throw CadError("INVALID_INPUTS", "Fillet needs at least one edge.");
+  // Scalar expression or plain number; recorded into the feature so later
+  // variable edits recompute this radius (expr.radius in StringParameters).
+  FeatureNode expressionFeature;
+  const double radius = parameterValue(parameters, "radius", "length", 0.0, true, &expressionFeature);
   if (!std::isfinite(radius) || radius <= 0.0 || radius > 1000.0)
     throw CadError("INVALID_PARAMETER", "Fillet radius must be between 0 and 1000 mm.");
 
@@ -308,13 +313,20 @@ std::string CadDocument::Fillet(const std::string& requestId, const int expected
   // plate's thickness does not limit a fillet around its vertical corner.
   // Let OCCT build it and validate the actual result before changing state.
   ShapeSerializer current(body.Shape, body.TopologyRevision, body.Id);
-  const int edgeIndex = current.EdgeIndexFromId(edgeId);
-  if (edgeIndex < 1 || edgeIndex > current.Edges().Extent())
-    throw CadError("EDGE_NOT_FOUND", "The selected edge does not exist in this model revision.");
-
-  ValidatePlanarEdgeDetail(body.Shape,TopoDS::Edge(current.Edges()(edgeIndex)),radius,true);
+  std::vector<int> edgeIndexes;
+  for (const std::string& edgeId : edgeIds)
+  {
+    const int edgeIndex = current.EdgeIndexFromId(edgeId);
+    if (edgeIndex < 1 || edgeIndex > current.Edges().Extent())
+      throw CadError("EDGE_NOT_FOUND", "Edge " + edgeId + " does not exist in this model revision.");
+    edgeIndexes.push_back(edgeIndex);
+  }
   BRepFilletAPI_MakeFillet builder(body.Shape);
-  builder.Add(radius, TopoDS::Edge(current.Edges()(edgeIndex)));
+  for (int edgeIndex : edgeIndexes)
+  {
+    ValidatePlanarEdgeDetail(body.Shape,TopoDS::Edge(current.Edges()(edgeIndex)),radius,true);
+    builder.Add(radius, TopoDS::Edge(current.Edges()(edgeIndex)));
+  }
   builder.Build();
   if (!builder.IsDone()) throw CadError("BUILD_FAILED", "OCCT could not build this fillet. Try a smaller radius.");
   const TopoDS_Shape result = builder.Shape();
@@ -325,7 +337,7 @@ std::string CadDocument::Fillet(const std::string& requestId, const int expected
   ShapeSerializer nextTopology(result, myRevision, body.Id);
   const TopologyRemap remap = TopologyHistory::Build(current, nextTopology,
                                                       body.TopologyRevision, myRevision, builder,
-                                                      {edgeId});
+                                                      std::set<std::string>(edgeIds.begin(), edgeIds.end()));
   myProperties.RemapTopology(body.Id, body.Id, remap, "detail.fillet");
   FeatureNode feature;
   feature.Id = nextFeatureId();
@@ -334,8 +346,12 @@ std::string CadDocument::Fillet(const std::string& requestId, const int expected
   feature.InputFeatures.push_back(body.SourceFeatureId);
   feature.OutputBodies.push_back(body.Id);
   feature.NumberParameters["radius"] = radius;
-  feature.StringParameters["edgeId"] = edgeId;
-  feature.StringParameters["selection.edgeId"] = TopologyNaming::CaptureSelection(body.Shape, body.Names, "edge", edgeIndex);
+  for (const auto& [key, value] : expressionFeature.StringParameters) feature.StringParameters[key] = value;
+      for (std::size_t index = 0; index < edgeIds.size(); ++index)
+  {
+    feature.StringParameters["edgeId." + std::to_string(index)] = edgeIds[index];
+    feature.StringParameters["selection.edgeId." + std::to_string(index)] = TopologyNaming::CaptureSelection(body.Shape, body.Names, "edge", edgeIndexes[index]);
+  }
   feature.RecordTopologyLineage(body.Id,body.TopologyRevision,body.Id,myRevision,remap);
   body.Names=TopologyNaming::FeatureResult(body.Shape,body.Names,result,builder,feature.Id);
   body.Shape = result;
@@ -349,24 +365,36 @@ std::string CadDocument::Fillet(const std::string& requestId, const int expected
 }
 
 std::string CadDocument::Chamfer(const std::string& requestId, const int expectedRevision,
-                                 const std::string& bodyId, const std::string& edgeId,
-                                 const double distance)
+                                 const std::string& bodyId, const std::vector<std::string>& edgeIds,
+                                 const JsonValue& parameters)
 {
   if (expectedRevision != myRevision)
     throw CadError("STALE_REVISION", "Model revision is stale. Reload the current model and select the edge again.");
+  if (edgeIds.empty()) throw CadError("INVALID_INPUTS", "Chamfer needs at least one edge.");
+  // Scalar expression or plain number; recorded into the feature so later
+  // variable edits recompute this distance (expr.distance in StringParameters).
+  FeatureNode expressionFeature;
+  const double distance = parameterValue(parameters, "distance", "length", 0.0, true, &expressionFeature);
   if (!std::isfinite(distance) || distance <= 0.0 || distance > 1000.0)
     throw CadError("INVALID_PARAMETER", "Chamfer distance must be between 0 and 1000 mm.");
 
   BodyRecord& body = bodyOrActive(bodyId);
   // A global minimum bounding-box span is not a chamfer feasibility test.
   ShapeSerializer current(body.Shape, body.TopologyRevision, body.Id);
-  const int edgeIndex = current.EdgeIndexFromId(edgeId);
-  if (edgeIndex < 1 || edgeIndex > current.Edges().Extent())
-    throw CadError("EDGE_NOT_FOUND", "The selected edge does not exist in this model revision.");
-
-  ValidatePlanarEdgeDetail(body.Shape,TopoDS::Edge(current.Edges()(edgeIndex)),distance,false);
+  std::vector<int> edgeIndexes;
+  for (const std::string& edgeId : edgeIds)
+  {
+    const int edgeIndex = current.EdgeIndexFromId(edgeId);
+    if (edgeIndex < 1 || edgeIndex > current.Edges().Extent())
+      throw CadError("EDGE_NOT_FOUND", "Edge " + edgeId + " does not exist in this model revision.");
+    edgeIndexes.push_back(edgeIndex);
+  }
   BRepFilletAPI_MakeChamfer builder(body.Shape);
-  builder.Add(distance, TopoDS::Edge(current.Edges()(edgeIndex)));
+  for (int edgeIndex : edgeIndexes)
+  {
+    ValidatePlanarEdgeDetail(body.Shape,TopoDS::Edge(current.Edges()(edgeIndex)),distance,false);
+    builder.Add(distance, TopoDS::Edge(current.Edges()(edgeIndex)));
+  }
   builder.Build();
   if (!builder.IsDone()) throw CadError("BUILD_FAILED", "OCCT could not build this chamfer. Try a smaller distance.");
   const TopoDS_Shape result = builder.Shape();
@@ -377,7 +405,7 @@ std::string CadDocument::Chamfer(const std::string& requestId, const int expecte
   ShapeSerializer nextTopology(result, myRevision, body.Id);
   const TopologyRemap remap = TopologyHistory::Build(current, nextTopology,
                                                       body.TopologyRevision, myRevision, builder,
-                                                      {edgeId});
+                                                      std::set<std::string>(edgeIds.begin(), edgeIds.end()));
   myProperties.RemapTopology(body.Id, body.Id, remap, "detail.chamfer");
   FeatureNode feature;
   feature.Id = nextFeatureId();
@@ -386,8 +414,12 @@ std::string CadDocument::Chamfer(const std::string& requestId, const int expecte
   feature.InputFeatures.push_back(body.SourceFeatureId);
   feature.OutputBodies.push_back(body.Id);
   feature.NumberParameters["distance"] = distance;
-  feature.StringParameters["edgeId"] = edgeId;
-  feature.StringParameters["selection.edgeId"] = TopologyNaming::CaptureSelection(body.Shape, body.Names, "edge", edgeIndex);
+  for (const auto& [key, value] : expressionFeature.StringParameters) feature.StringParameters[key] = value;
+      for (std::size_t index = 0; index < edgeIds.size(); ++index)
+  {
+    feature.StringParameters["edgeId." + std::to_string(index)] = edgeIds[index];
+    feature.StringParameters["selection.edgeId." + std::to_string(index)] = TopologyNaming::CaptureSelection(body.Shape, body.Names, "edge", edgeIndexes[index]);
+  }
   feature.RecordTopologyLineage(body.Id,body.TopologyRevision,body.Id,myRevision,remap);
   body.Names=TopologyNaming::FeatureResult(body.Shape,body.Names,result,builder,feature.Id);
   body.Shape = result;

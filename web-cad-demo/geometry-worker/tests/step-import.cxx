@@ -131,7 +131,7 @@ int main(int argc,char** argv){
   check("explicit legacy naming upgrade previews without writes and preserves exact current identities and attributes",[&]{
     CadDocument document("upgrade-fillet");document.RestoreSnapshot("open",legacySnapshot.u8string());
     const auto edge=selectMeasured(document,"body-1","edge",[](const JsonValue& m){return std::abs(m.At("centroid").AsArray()[0].AsNumber())<1e-7&&std::abs(m.At("centroid").AsArray()[1].AsNumber())<1e-7;});
-    document.Fillet("fillet",document.Revision(),"body-1",edge,1);
+    document.Fillet("fillet",document.Revision(),"body-1",{edge},JsonParser(R"({"radius":1})").Parse());
     const auto face=selectMeasured(document,"body-1","face",[](const JsonValue& m){return std::abs(m.GetNumber("area")-15*std::acos(-1.0))<1e-5;});
     document.SetProperty("property",document.Revision(),"face","body-1",face,"marker","int",JsonValue(71.0));
     const auto before=document.Summary("same"),properties=document.ListProperties("same","","","");
@@ -221,7 +221,7 @@ int main(int argc,char** argv){
   });
   check("legacy naming upgrade never fabricates a missing historical selection from a raw edge number",[&]{
     const auto snapshot=directory/"upgrade-missing-selector.xbf";
-    {CadDocument source("missing-source");source.ImportStep("import",solids.u8string());const auto edge=selectMeasured(source,"body-1","edge",[](const JsonValue& m){return std::abs(m.At("centroid").AsArray()[0].AsNumber())<1e-7&&std::abs(m.At("centroid").AsArray()[1].AsNumber())<1e-7;});source.Fillet("fillet",source.Revision(),"body-1",edge,1);source.SaveSnapshot("save",snapshot.u8string());}
+    {CadDocument source("missing-source");source.ImportStep("import",solids.u8string());const auto edge=selectMeasured(source,"body-1","edge",[](const JsonValue& m){return std::abs(m.At("centroid").AsArray()[0].AsNumber())<1e-7&&std::abs(m.At("centroid").AsArray()[1].AsNumber())<1e-7;});source.Fillet("fillet",source.Revision(),"body-1",{edge},JsonParser(R"({"radius":1})").Parse());source.SaveSnapshot("save",snapshot.u8string());}
     patchNamingFixture(snapshot,true,false,true);CadDocument document("upgrade-missing");document.RestoreSnapshot("open",snapshot.u8string());const auto before=document.Summary("same");
     for(bool preview:{true,false}){bool rejected=false;try{document.UpgradeImportedNaming("upgrade",document.Revision(),preview);}catch(const CadError& error){rejected=error.Code()=="IMPORT_NAMING_UPGRADE_REFERENCE_MISSING";}
       require(rejected,"Undocumented historical Edge index was promoted to a semantic selection");require(document.Summary("same")==before,"Missing reference rejection changed the project");}

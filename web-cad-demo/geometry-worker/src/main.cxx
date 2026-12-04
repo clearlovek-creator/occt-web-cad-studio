@@ -17,6 +17,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -102,11 +103,40 @@ std::string dispatch(DocumentManager& manager, const JsonValue& request,const Na
   if (operation == "geometry.measure") return document.Measure(requestId, inputs.GetStringOr("bodyId", ""), inputs.GetStringOr("selectionType", "body"), inputs.GetStringOr("selectionId", ""));
   if (operation == "geometry.relation") return document.Relation(requestId, inputs.GetString("bodyA"), inputs.GetString("bodyB"), parameters.GetNumberOr("tolerance", 1.0e-6));
   if (operation == "detail.fillet")
+  {
+    // Single edge (edgeId) or many edges at once (edgeIds array, max 256).
+    const std::string single = inputs.GetStringOr("edgeId", "");
+    std::vector<std::string> edges;
+    if (!single.empty()) edges.push_back(single);
+    else if (const auto* list = inputs.Find("edgeIds"))
+    {
+      if (!list->IsArray() || list->AsArray().empty() || list->AsArray().size() > 256)
+        throw CadError("INVALID_INPUTS", "edgeIds must be a non-empty array of edge identifiers (max 256).");
+      for (const auto& item : list->AsArray())
+        if (!item.IsString() || item.AsString().empty()) throw CadError("INVALID_INPUTS", "edgeIds entries must be non-empty strings.");
+        else edges.push_back(item.AsString());
+    }
+    else throw CadError("MISSING_PARAMETER", "Provide inputs.edgeId or inputs.edgeIds.");
     return document.Fillet(requestId, request.GetInteger("baseRevision"), inputs.GetStringOr("bodyId", ""),
-                           inputs.GetString("edgeId"), parameters.GetNumber("radius"));
+                           edges, parameters);
+  }
   if (operation == "detail.chamfer")
+  {
+    const std::string single = inputs.GetStringOr("edgeId", "");
+    std::vector<std::string> edges;
+    if (!single.empty()) edges.push_back(single);
+    else if (const auto* list = inputs.Find("edgeIds"))
+    {
+      if (!list->IsArray() || list->AsArray().empty() || list->AsArray().size() > 256)
+        throw CadError("INVALID_INPUTS", "edgeIds must be a non-empty array of edge identifiers (max 256).");
+      for (const auto& item : list->AsArray())
+        if (!item.IsString() || item.AsString().empty()) throw CadError("INVALID_INPUTS", "edgeIds entries must be non-empty strings.");
+        else edges.push_back(item.AsString());
+    }
+    else throw CadError("MISSING_PARAMETER", "Provide inputs.edgeId or inputs.edgeIds.");
     return document.Chamfer(requestId, request.GetInteger("baseRevision"), inputs.GetStringOr("bodyId", ""),
-                            inputs.GetString("edgeId"), parameters.GetNumber("distance"));
+                            edges, parameters);
+  }
   if (operation == "detail.shell" || operation == "detail.thicken" || operation == "detail.offset")
     return document.OffsetFeature(requestId, request.GetInteger("baseRevision"), operation,
                                   inputs.GetStringOr("bodyId", ""),

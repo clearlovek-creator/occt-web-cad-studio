@@ -13,6 +13,8 @@ export function selectionBindingPaths(operation, fields = {}) {
   if (operation.startsWith("detail.")) {
     for (const kind of ["face", "edge"])
       if (inputs[`${kind}Id`]) paths.push(`inputs.${kind}Id`);
+    // Multi-edge fillet/chamfer: each stored edge was observed in one snapshot.
+    if (Array.isArray(inputs.edgeIds) && inputs.edgeIds.length) paths.push("inputs.edgeIds");
   }
   if(operation==="detail.loft")paths.push("inputs.sections");
   if(operation==="feature.update" && parameters.loftDefinition)paths.push("parameters.loftDefinition");
