@@ -2,13 +2,13 @@ const OPERATIONS = [
   "document.undo", "document.redo", "primitive.box", "primitive.cylinder", "primitive.cone", "primitive.sphere", "primitive.torus", "primitive.wedge", "primitive.prism", "primitive.pyramid", "primitive.tube",
   "surface.rectangle", "surface.disk", "surface.cylinder", "surface.cone", "surface.sphere", "transform.translate", "transform.rotate", "transform.mirror", "transform.scale", "transform.copy", "transform.scale_non_uniform", "transform.coordinate", "transform.align",
   "boolean.fuse", "boolean.cut", "boolean.common", "boolean.section", "boolean.split", "boolean.partition", "boolean.fragments", "boolean.imprint", "detail.fillet", "detail.chamfer", "detail.shell", "detail.thicken", "detail.offset", "detail.revolve", "detail.sweep", "detail.pipe", "detail.loft", "detail.draft",
-  "pattern.linear", "pattern.circular", "pattern.rectangular", "pattern.mirror", "geometry.measure", "geometry.check", "body.delete", "body.update", "feature.update", "feature.suppress", "feature.restore", "feature.delete",
+  "pattern.linear", "pattern.circular", "pattern.rectangular", "pattern.mirror", "geometry.measure", "geometry.check", "geometry.select_near", "body.delete", "body.update", "feature.update", "feature.suppress", "feature.restore", "feature.delete",
   "body.presentation", "variable.set", "variable.delete", "coordinate.set", "coordinate.delete", "material.set", "material.property.set", "material.property.delete", "material.delete", "property.set", "property.delete", "property.list",
   "property.type.create", "property.type.update", "property.type.delete", "property.type.list", "property.instance.create", "property.instance.update", "property.instance.delete", "property.instance.retarget", "property.instance.list", "property.package.export", "property.package.import", "geometry.relation",
   "mesh.strategy.create", "mesh.strategy.update", "mesh.strategy.delete", "mesh.strategy.list",
 ];
 
-const READ_ONLY = new Set(["body.presentation", "geometry.measure", "geometry.relation", "geometry.check", "property.list", "property.type.list", "property.instance.list", "property.package.export", "mesh.strategy.list"]);
+const READ_ONLY = new Set(["body.presentation", "geometry.measure", "geometry.relation", "geometry.check", "geometry.select_near", "property.list", "property.type.list", "property.instance.list", "property.package.export", "mesh.strategy.list"]);
 
 export const CAD_OPERATION_CATALOG = Object.freeze(OPERATIONS.map((operation) => Object.freeze({
   operation,

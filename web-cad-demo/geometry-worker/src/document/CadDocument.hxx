@@ -156,6 +156,7 @@ public:
   std::string Summary(const std::string& requestId) const;
   std::string ShapeCheck(const std::string& requestId, const std::string& bodyId) const;
   std::string Measure(const std::string& requestId, const std::string& bodyId, const std::string& selectionType, const std::string& topologyId) const;
+  std::string SelectNear(const std::string& requestId, const std::string& bodyId, const JsonValue& inputs) const;
   std::string Relation(const std::string& requestId, const std::string& firstBodyId,
                        const std::string& secondBodyId, double tolerance) const;
   std::string SaveSnapshot(const std::string& requestId, const std::string& path);

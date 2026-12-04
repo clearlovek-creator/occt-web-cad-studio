@@ -11,9 +11,11 @@
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
+#include <BRepBuilderAPI_MakeVertex.hxx>
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepCheck_Analyzer.hxx>
 #include <BRepBndLib.hxx>
+#include <Precision.hxx>
 #include <BRepGProp.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRep_Tool.hxx>
@@ -156,6 +158,97 @@ std::string CadDocument::Measure(const std::string& requestId, const std::string
       + ",\"center\":" + pointJson(circle.Location());
   }
   return result + "," + boundsJson(edge) + "}";
+}
+
+/** Pick the topologically nearest edges/faces to a world point. Answers
+ * "which edge is at (x,y,z)" for AI-driven fillet/chamfer/draft selection:
+ * coordinates come from the observed model, the returned IDs are stable
+ * topological identities ready for detail operations. */
+std::string CadDocument::SelectNear(const std::string& requestId, const std::string& bodyId,
+                                    const JsonValue& inputs) const
+{
+  const BodyRecord& body = bodyOrActive(bodyId);
+  const JsonValue& pointValue = inputs.At("point");
+  if (!pointValue.IsArray() || pointValue.AsArray().size() != 3)
+    throw CadError("INVALID_INPUTS", "SelectNear inputs.point must be [x, y, z] millimetres.");
+  double coordinates[3] = {0.0, 0.0, 0.0};
+  for (std::size_t index = 0; index < 3; ++index)
+  {
+    const JsonValue& component = pointValue.AsArray()[index];
+    double value = 0.0;
+    if (component.IsNumber()) value = component.AsNumber();
+    else if (component.IsString()) value = myVariables.Evaluate(component.AsString()).Value;
+    else throw CadError("INVALID_INPUTS", "SelectNear point components must be numbers or scalar expressions.");
+    if (!std::isfinite(value)) throw CadError("INVALID_INPUTS", "SelectNear point must be finite.");
+    coordinates[index] = value;
+  }
+  const gp_Pnt point(coordinates[0], coordinates[1], coordinates[2]);
+  std::string kind = inputs.GetStringOr("kind", "edge");
+  if (kind != "edge" && kind != "face")
+    throw CadError("INVALID_INPUTS", "SelectNear kind must be edge or face.");
+  const double maxDistance = inputs.Has("maxDistance") ? inputs.At("maxDistance").AsNumber() : 100.0;
+  if (!std::isfinite(maxDistance) || maxDistance <= 0.0 || maxDistance > 10000.0)
+    throw CadError("INVALID_PARAMETER", "SelectNear maxDistance must be between 0 and 10000 mm.");
+
+  ShapeSerializer topology(body.Shape, body.TopologyRevision, body.Id);
+  BRepBuilderAPI_MakeVertex vertexBuilder(point);
+  if (!vertexBuilder.IsDone()) throw CadError("BUILD_FAILED", "Query vertex could not be built.");
+  const TopoDS_Shape probe = vertexBuilder.Vertex();
+  struct Candidate { std::string id; double distance; gp_Pnt nearest; };
+  std::vector<Candidate> candidates;
+  if (kind == "edge")
+  {
+    for (int index = 1; index <= topology.Edges().Extent(); ++index)
+    {
+      const TopoDS_Edge edge = TopoDS::Edge(topology.Edges()(index));
+      if (BRep_Tool::Degenerated(edge)) continue;
+      BRepExtrema_DistShapeShape measure(edge, probe);
+      if (!measure.IsDone() || measure.NbSolution() < 1) continue;
+      candidates.push_back({topology.EdgeIdAt(index), measure.Value(), measure.PointOnShape1(1)});
+    }
+  }
+  else
+  {
+    for (int index = 1; index <= topology.Faces().Extent(); ++index)
+    {
+      const TopoDS_Face face = TopoDS::Face(topology.Faces()(index));
+      BRepExtrema_DistShapeShape measure(face, probe);
+      if (!measure.IsDone() || measure.NbSolution() < 1) continue;
+      candidates.push_back({topology.FaceIdAt(index), measure.Value(), measure.PointOnShape1(1)});
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b){ return a.distance < b.distance; });
+  if (candidates.empty() || candidates.front().distance > maxDistance)
+    throw CadError("NOTHING_NEAR", "No " + kind + " within maxDistance of the query point.");
+
+  // Merge near-duplicates first so the ranked list stays informative: parallel
+  // edges of a rounded corner sit at almost equal distance.
+  auto nearSame = [&](const Candidate& a, const Candidate& b)
+  { return a.distance - b.distance < 1.0e-6 && a.nearest.IsEqual(b.nearest, Precision::Confusion()); };
+  std::vector<const Candidate*> ranked;
+  for (const Candidate& candidate : candidates)
+    if (ranked.empty() || !nearSame(*ranked.back(), candidate)) ranked.push_back(&candidate);
+  const int count = static_cast<int>(std::min<std::size_t>(ranked.size(), 8));
+
+  std::ostringstream out(std::ios::binary);
+  out << std::setprecision(17)
+      << responsePrefix(requestId)
+      << ",\"bodyId\":\"" << JsonEscape(body.Id)
+      << "\",\"kind\":\"" << kind
+      << "\",\"point\":[" << coordinates[0] << ',' << coordinates[1] << ',' << coordinates[2] << ']'
+      << ",\"matches\":[";
+  for (int index = 0; index < count; ++index)
+  {
+    const Candidate& candidate = *ranked[static_cast<std::size_t>(index)];
+    if (index) out << ',';
+    out << "{\"id\":\"" << JsonEscape(candidate.id)
+        << "\",\"distance\":" << SpatialNumber(candidate.distance)
+        << ",\"nearest\":" << SpatialPointJson(candidate.nearest)
+        << ",\"rank\":" << index + 1
+        << (index == 0 ? ",\"selected\":true" : "") << '}';
+  }
+  out << "]}";
+  return out.str();
 }
 
 std::string CadDocument::Relation(const std::string& requestId, const std::string& firstBodyId,

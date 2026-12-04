@@ -21,6 +21,7 @@ const OPTIONAL_FIELDS = {
   "property.instance.update": {parameters:["name","value","valuePatch","target","targets","integrationLine","integrationLinePatch"]},
   "property.instance.retarget": {parameters:["target","targets"]},
   "coordinate.set": { parameters: ["kind","origin","xAxis","yAxis","xPoint","planePoint","referenceBodyId","referenceTopologyId","associationMode","preserveReference","copyReferenceFrom"] },
+  "geometry.select_near": { inputs: ["kind", "maxDistance"] },
   "transform.coordinate": { parameters: ["sourceCoordinateSystemId", "targetCoordinateSystemId"] },
   "transform.align": { parameters: ["mode"] },
   "detail.shell": { parameters: ["inward"] },
@@ -54,6 +55,7 @@ const REQUIRED_FIELDS = {
   "pattern.linear": { inputs: ["bodyId"], parameters: ["count", "spacing", "directionX", "directionY", "directionZ"] }, "pattern.circular": { inputs: ["bodyId"], parameters: ["count", "angleDegrees", "axisX", "axisY", "axisZ"] },
   "pattern.rectangular": { inputs: ["bodyId"], parameters: ["countX", "countY", "spacingX", "spacingY"] }, "pattern.mirror": { inputs: ["bodyId"], parameters: ["normalX", "normalY", "normalZ"] },
   "geometry.measure": { inputs: ["bodyId"] }, "geometry.check": { inputs: ["bodyId"] }, "geometry.relation": { inputs: ["bodyA", "bodyB"] }, "body.presentation": { inputs: ["bodyId"] },
+  "geometry.select_near": { inputs: ["bodyId", "point"] },
   "variable.set": { parameters: ["name", "type", "expression"] }, "variable.delete": { inputs: ["name"] }, "coordinate.set": { parameters: ["id", "name"] }, "coordinate.delete": { inputs: ["id"] },
   "material.set": { parameters: ["name"] }, "material.delete": { inputs: ["name"] }, "material.property.set": { parameters: ["materialName", "key", "type", "value"] }, "material.property.delete": { parameters: ["materialName", "key"] },
   "body.delete": { inputs: ["bodyId"] }, "body.update": { inputs: ["bodyId"] }, "feature.update": { inputs: ["featureId"] }, "feature.suppress": { inputs: ["featureId"] }, "feature.restore": { inputs: ["featureId"] }, "feature.delete": { inputs: ["featureId"] },
@@ -102,6 +104,8 @@ function operationInputSchema(operation, nativeCapabilities) {
   const inputProperties = Object.fromEntries(inputFields.map((field) => [field,
     field === "sections" ? loftSectionsSchema(nativeCapabilities)
       : field === "pathEdgeIds" ? {type:"array",minItems:1,maxItems:32,uniqueItems:true,items:{type:"string",pattern:"^edge-[0-9]+-[1-9][0-9]*$"}}
+      : field === "point" && operation === "geometry.select_near" ? {type:"array",items:{anyOf:[{type:"number"},{type:"string"}]},minItems:3,maxItems:3,description:"Query point [x, y, z] in millimetres; components accept numbers or scalar expressions."}
+      : field === "maxDistance" ? {type:"number",minimum:0,exclusiveMinimum:0,maximum:10000,description:"Only matches at most this distance (mm) from the point are returned; default 100."}
       : field === "edgeIds" ? {type:"array",minItems:1,maxItems:256,uniqueItems:true,items:{type:"string",pattern:"^edge-[0-9]+-[1-9][0-9]*$"},description:"Multiple edges for one fillet/chamfer, e.g. all four vertical edges of a box in one call."}
       : isBoolean && ['targetBodies','toolBodies'].includes(field) ? {type:'array',minItems:1,maxItems:32,uniqueItems:true,items:{type:'string'}}
       : field === "selectionType" ? { type: "string", enum: ["body", "face", "edge"] } : { type: "string" },
@@ -168,6 +172,7 @@ for(const tool of commandTools)if(['property.instance.create','property.instance
   tool.description+=' Use property__instance__preview first if values or expressions are uncertain. integrationLine sets both endpoints, null clears, and omitted attributes stay unchanged. On update valuePatch changes only named values and integrationLinePatch changes one or both endpoints of an existing line.';
 for(const tool of commandTools)if(["detail.sweep","detail.pipe"].includes(tool.operation))tool.description+=" Either supply legacy pathX/pathY/pathZ, or observed pathBodyId with 1-32 ordered pathEdgeIds. Model paths use actual OCCT curves, require connected G1 tangency, and retain historical source identities. placement=actual requires the profile at the path start normal plane; placement=align-start explicitly moves/rotates a profile copy, not the source. frame is corrected-frenet or frenet; reverse flips the complete route. Planar profile holes are retained; sharp corners and singular/self-overlapping torus sections are rejected. Existing curved features are edited with feature.update parameters.sweepDefinition, omitting profile/path to retain their references.";
 for(const tool of commandTools)if(["detail.fillet","detail.chamfer"].includes(tool.operation))tool.description+=" Prefer inputs.edgeIds (1-256 edges, e.g. all four vertical box edges in ONE call) over repeated single edgeId calls. radius/distance accepts a number or a scalar expression referencing project variables (e.g. \"fillet_r\"); expression-built features recompute automatically when variables change.";
+for(const tool of commandTools)if(tool.operation==="geometry.select_near")tool.description+=" Resolve a world point to the nearest edge or face: pass inputs.point [x,y,z] mm (numbers or expressions) and kind \"edge\" (default) or \"face\". Returns up to 8 ranked matches with stable topology IDs, distances and nearest points. Use this BEFORE detail.fillet/chamfer/draft when you know WHERE the target is (e.g. the four box corners at x=y=10) but not which edge-XX-YY id it is; feed the returned ids straight into edgeIds.";
 
 const batchTool = {
   name:'batch_modify', annotations:{readOnlyHint:false},

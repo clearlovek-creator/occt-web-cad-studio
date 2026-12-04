@@ -101,6 +101,7 @@ std::string dispatch(DocumentManager& manager, const JsonValue& request,const Na
   if (operation == "body.presentation") return document.BodyPresentation(requestId, inputs.GetStringOr("bodyId", ""));
   if (operation == "geometry.check") return document.ShapeCheck(requestId, inputs.GetStringOr("bodyId", ""));
   if (operation == "geometry.measure") return document.Measure(requestId, inputs.GetStringOr("bodyId", ""), inputs.GetStringOr("selectionType", "body"), inputs.GetStringOr("selectionId", ""));
+  if (operation == "geometry.select_near") return document.SelectNear(requestId, inputs.GetStringOr("bodyId", ""), inputs);
   if (operation == "geometry.relation") return document.Relation(requestId, inputs.GetString("bodyA"), inputs.GetString("bodyB"), parameters.GetNumberOr("tolerance", 1.0e-6));
   if (operation == "detail.fillet")
   {
